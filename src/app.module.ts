@@ -2,8 +2,20 @@ import { Module } from '@nestjs/common';
 import { DatabaseModule } from './modules/database/database.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { RedisModule } from './modules/redis/redis.module.js';
+import { AuthModule } from './modules/auth/auth.module.js';
+import { StaffModule } from './modules/staff/staff.module.js';
+import { StudioModule } from './modules/studio/studio.module.js';
+import { CatalogModule } from './modules/catalog/catalog.module.js';
 
 @Module({
-  imports: [DatabaseModule, RedisModule, HealthModule],
+  imports: [
+    DatabaseModule,
+    RedisModule,
+    AuthModule,
+    HealthModule,
+    StaffModule,
+    StudioModule,
+    CatalogModule,
+  ],
 })
 export class AppModule {}

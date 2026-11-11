@@ -6,3 +6,138 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+enum UserRole {
+  CUSTOMER
+  PHOTOGRAPHER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+}
+
+enum AuthTokenPurpose {
+  PASSWORD_RESET
+  STAFF_INVITE
+}
+
+enum PackageStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model User {
+  id           String               @id @default(uuid()) @db.Uuid
+  email        String               @unique
+  passwordHash String?
+  name         String
+  phone        String?
+  role         UserRole             @default(CUSTOMER)
+  status       UserStatus           @default(ACTIVE)
+  sessions     AuthSession[]
+  tokens       AuthToken[]
+  photographer PhotographerProfile?
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  @@index([role, status])
+}
+
+model AuthSession {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([userId, expiresAt])
+}
+
+model AuthToken {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String           @unique
+  purpose   AuthTokenPurpose
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  @@index([userId, purpose, expiresAt])
+}
+
+model PhotographerProfile {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @unique @db.Uuid
+  user            User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  displayName     String
+  bio             String?
+  styles          String[] @default([])
+  experienceYears Int      @default(0)
+  isAvailable     Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([isAvailable])
+}
+
+model StudioSettings {
+  id                 String   @id @default("lumora")
+  name               String   @default("Lumora")
+  tagline            String?
+  introduction       String?
+  logoUrl            String?
+  bannerUrl          String?
+  address            String?
+  serviceAreas       String[] @default([])
+  contactEmail       String?
+  contactPhone       String?
+  openingHours       Json?
+  depositPolicy      String?
+  reschedulePolicy   String?
+  cancellationPolicy String?
+  updatedAt          DateTime @updatedAt
+}
+
+model ServiceCategory {
+  id          String           @id @default(uuid()) @db.Uuid
+  slug        String           @unique
+  name        String
+  description String?
+  sortOrder   Int              @default(0)
+  isActive    Boolean          @default(true)
+  packages    ServicePackage[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([isActive, sortOrder])
+}
+
+model ServicePackage {
+  id                  String          @id @default(uuid()) @db.Uuid
+  categoryId          String          @db.Uuid
+  category            ServiceCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  slug                String          @unique
+  name                String
+  summary             String?
+  description         String?
+  priceVnd            Int
+  durationMinutes     Int
+  deliveredPhotoCount Int
+  editedPhotoCount    Int
+  depositPercent      Int
+  styleTags           String[]        @default([])
+  coverImageUrl       String?
+  status              PackageStatus   @default(DRAFT)
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  @@index([categoryId, status, priceVnd])
+}
