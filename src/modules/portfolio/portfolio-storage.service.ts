@@ -55,6 +55,16 @@ export class PortfolioStorageService {
     );
   }
 
+  async readImage(key: string) {
+    const object = await this.client.send(
+      new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key }),
+    );
+    return {
+      bytes: Buffer.from((await object.Body?.transformToByteArray()) ?? []),
+      contentType: object.ContentType ?? 'application/octet-stream',
+    };
+  }
+
   async verifyImage(key: string, expectedType: string, expectedSize: number) {
     try {
       const head = await this.client.send(

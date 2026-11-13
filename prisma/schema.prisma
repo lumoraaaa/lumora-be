@@ -41,6 +41,17 @@ enum PortfolioPhotoStatus {
   READY
 }
 
+enum ArticleStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ArticleAssetStatus {
+  PENDING
+  READY
+}
+
 model User {
   id           String               @id @default(uuid()) @db.Uuid
   email        String               @unique
@@ -52,10 +63,45 @@ model User {
   sessions     AuthSession[]
   tokens       AuthToken[]
   photographer PhotographerProfile?
+  articles     Article[]
   createdAt    DateTime             @default(now())
   updatedAt    DateTime             @updatedAt
 
   @@index([role, status])
+}
+
+model Article {
+  id           String        @id @default(uuid()) @db.Uuid
+  authorId     String        @db.Uuid
+  author       User          @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  slug         String        @unique
+  title        String
+  excerpt      String?
+  content      Json
+  coverAssetId String?       @db.Uuid
+  status       ArticleStatus @default(DRAFT)
+  publishedAt  DateTime?
+  assets       ArticleAsset[]
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([status, publishedAt])
+  @@index([authorId, createdAt])
+}
+
+model ArticleAsset {
+  id              String             @id @default(uuid()) @db.Uuid
+  articleId       String             @db.Uuid
+  article         Article            @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  objectKey       String             @unique
+  originalName    String
+  contentType     String
+  sizeBytes       Int
+  status          ArticleAssetStatus @default(PENDING)
+  uploadExpiresAt DateTime
+  createdAt       DateTime           @default(now())
+
+  @@index([articleId, status])
 }
 
 model AuthSession {

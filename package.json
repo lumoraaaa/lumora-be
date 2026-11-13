@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "prisma generate && nest start --watch",
     "build": "prisma generate && nest build",
-    "format": "prettier --write \"src/{config,modules}/**/*.ts\" src/app.module.ts src/main.ts prisma/seed.ts prisma/seed-portfolio.ts \"test/**/*.ts\"",
+    "format": "prettier --write \"src/{config,modules}/**/*.ts\" src/app.module.ts src/main.ts prisma/seed.ts prisma/seed-portfolio.ts prisma/seed-articles.ts \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
@@ -23,7 +23,8 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma generate && tsx prisma/seed.ts",
-    "db:seed:portfolio": "prisma generate && tsx prisma/seed-portfolio.ts"
+    "db:seed:portfolio": "prisma generate && tsx prisma/seed-portfolio.ts",
+    "db:seed:articles": "prisma generate && tsx prisma/seed-articles.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1167.0",
