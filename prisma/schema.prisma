@@ -30,6 +30,17 @@ enum PackageStatus {
   ARCHIVED
 }
 
+enum PortfolioStatus {
+  DRAFT
+  APPROVED
+  HIDDEN
+}
+
+enum PortfolioPhotoStatus {
+  PENDING
+  READY
+}
+
 model User {
   id           String               @id @default(uuid()) @db.Uuid
   email        String               @unique
@@ -74,18 +85,57 @@ model AuthToken {
 }
 
 model PhotographerProfile {
-  id              String   @id @default(uuid()) @db.Uuid
-  userId          String   @unique @db.Uuid
-  user            User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  id              String      @id @default(uuid()) @db.Uuid
+  userId          String      @unique @db.Uuid
+  user            User        @relation(fields: [userId], references: [id], onDelete: Restrict)
   displayName     String
   bio             String?
-  styles          String[] @default([])
-  experienceYears Int      @default(0)
-  isAvailable     Boolean  @default(true)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  styles          String[]    @default([])
+  experienceYears Int         @default(0)
+  isAvailable     Boolean     @default(true)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  portfolios      Portfolio[]
 
   @@index([isAvailable])
+}
+
+model Portfolio {
+  id             String               @id @default(uuid()) @db.Uuid
+  photographerId String?              @db.Uuid
+  photographer   PhotographerProfile? @relation(fields: [photographerId], references: [id], onDelete: Restrict)
+  slug           String               @unique
+  title          String
+  description    String?
+  status         PortfolioStatus      @default(DRAFT)
+  sortOrder      Int                  @default(0)
+  photos         PortfolioPhoto[]
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  @@index([status, sortOrder, createdAt])
+  @@index([photographerId, status])
+}
+
+model PortfolioPhoto {
+  id              String               @id @default(uuid()) @db.Uuid
+  portfolioId     String               @db.Uuid
+  portfolio       Portfolio            @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  uploaderUserId  String               @db.Uuid
+  objectKey       String               @unique
+  originalName    String
+  contentType     String
+  sizeBytes       Int
+  width           Int?
+  height          Int?
+  alt             String?
+  sortOrder       Int                  @default(0)
+  status          PortfolioPhotoStatus @default(PENDING)
+  uploadExpiresAt DateTime
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  @@index([portfolioId, status, sortOrder])
 }
 
 model StudioSettings {

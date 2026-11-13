@@ -51,6 +51,12 @@ async function main() {
   const family = await prisma.serviceCategory.findUniqueOrThrow({
     where: { slug: 'gia-dinh' },
   });
+  const event = await prisma.serviceCategory.findUniqueOrThrow({
+    where: { slug: 'su-kien' },
+  });
+  const demoAssetOrigin = (
+    process.env.SEED_PUBLIC_ORIGIN ?? 'http://localhost:3100'
+  ).replace(/\/$/, '');
   const packages = [
     {
       categoryId: portrait.id,
@@ -63,6 +69,7 @@ async function main() {
       editedPhotoCount: 5,
       depositPercent: 30,
       styleTags: ['tối giản', 'chân dung'],
+      coverImageUrl: `${demoAssetOrigin}/demo/ai-portrait-ivory.jpg`,
     },
     {
       categoryId: family.id,
@@ -75,6 +82,85 @@ async function main() {
       editedPhotoCount: 10,
       depositPercent: 30,
       styleTags: ['gia đình', 'tự nhiên'],
+      coverImageUrl: `${demoAssetOrigin}/demo/ai-family-warm.jpg`,
+    },
+    {
+      categoryId: portrait.id,
+      slug: 'chan-dung-thuong-hieu',
+      name: 'Chân dung thương hiệu',
+      summary: 'Hình ảnh chuyên nghiệp dành cho hồ sơ và truyền thông cá nhân.',
+      priceVnd: 2200000,
+      durationMinutes: 120,
+      deliveredPhotoCount: 50,
+      editedPhotoCount: 10,
+      depositPercent: 30,
+      styleTags: ['thương hiệu', 'profile'],
+      coverImageUrl: `${demoAssetOrigin}/demo/ai-brand-founder.jpg`,
+    },
+    {
+      categoryId: portrait.id,
+      slug: 'chan-dung-concept',
+      name: 'Chân dung concept',
+      summary: 'Một concept riêng với ánh sáng và cách thể hiện có chủ đích.',
+      priceVnd: 3800000,
+      durationMinutes: 150,
+      deliveredPhotoCount: 80,
+      editedPhotoCount: 20,
+      depositPercent: 30,
+      styleTags: ['concept', 'editorial'],
+      coverImageUrl: `${demoAssetOrigin}/demo/web-portrait-monochrome.jpg`,
+    },
+    {
+      categoryId: family.id,
+      slug: 'gia-dinh-khoanh-khac',
+      name: 'Khoảnh khắc gia đình',
+      summary: 'Bộ ảnh nhiều thế hệ trong không gian studio ấm cúng.',
+      priceVnd: 3500000,
+      durationMinutes: 150,
+      deliveredPhotoCount: 90,
+      editedPhotoCount: 15,
+      depositPercent: 30,
+      styleTags: ['gia đình', 'nhiều thế hệ'],
+      coverImageUrl: `${demoAssetOrigin}/demo/web-family-five.jpg`,
+    },
+    {
+      categoryId: family.id,
+      slug: 'me-bau-diu-dang',
+      name: 'Mẹ bầu dịu dàng',
+      summary: 'Lưu giữ cột mốc chờ đón thành viên mới bằng ánh sáng mềm.',
+      priceVnd: 2900000,
+      durationMinutes: 120,
+      deliveredPhotoCount: 60,
+      editedPhotoCount: 12,
+      depositPercent: 30,
+      styleTags: ['mẹ bầu', 'studio'],
+      coverImageUrl: `${demoAssetOrigin}/demo/ai-maternity-ivory.jpg`,
+    },
+    {
+      categoryId: event.id,
+      slug: 'su-kien-than-mat',
+      name: 'Sự kiện thân mật',
+      summary: 'Phóng sự hình ảnh cho tiệc cưới và những dịp đặc biệt.',
+      priceVnd: 4900000,
+      durationMinutes: 240,
+      deliveredPhotoCount: 180,
+      editedPhotoCount: 30,
+      depositPercent: 30,
+      styleTags: ['sự kiện', 'phóng sự'],
+      coverImageUrl: `${demoAssetOrigin}/demo/ai-wedding-reception.jpg`,
+    },
+    {
+      categoryId: event.id,
+      slug: 'su-kien-thuong-hieu',
+      name: 'Sự kiện thương hiệu',
+      summary: 'Ghi lại hoạt động, con người và những khoảnh khắc nổi bật.',
+      priceVnd: 6500000,
+      durationMinutes: 360,
+      deliveredPhotoCount: 250,
+      editedPhotoCount: 40,
+      depositPercent: 30,
+      styleTags: ['sự kiện', 'doanh nghiệp'],
+      coverImageUrl: `${demoAssetOrigin}/demo/ai-studio-bts.jpg`,
     },
   ];
   for (const item of packages) {
@@ -82,6 +168,10 @@ async function main() {
       where: { slug: item.slug },
       create: { ...item, status: 'PUBLISHED' },
       update: {},
+    });
+    await prisma.servicePackage.updateMany({
+      where: { slug: item.slug, coverImageUrl: null },
+      data: { coverImageUrl: item.coverImageUrl },
     });
   }
 
