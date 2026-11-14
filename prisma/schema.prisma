@@ -52,38 +52,59 @@ enum ArticleAssetStatus {
   READY
 }
 
+enum ShootStatus {
+  ASSIGNED
+  IN_PROGRESS
+  SHOT
+  EDITING
+  DELIVERED
+  COMPLETED
+  CANCELLED
+}
+
+enum ShootPhotoKind {
+  PREVIEW
+  FINAL
+}
+
+enum ShootPhotoStatus {
+  PENDING
+  READY
+}
+
 model User {
-  id           String               @id @default(uuid()) @db.Uuid
-  email        String               @unique
-  passwordHash String?
-  name         String
-  phone        String?
-  role         UserRole             @default(CUSTOMER)
-  status       UserStatus           @default(ACTIVE)
-  sessions     AuthSession[]
-  tokens       AuthToken[]
-  photographer PhotographerProfile?
-  articles     Article[]
-  createdAt    DateTime             @default(now())
-  updatedAt    DateTime             @updatedAt
+  id            String               @id @default(uuid()) @db.Uuid
+  email         String               @unique
+  passwordHash  String?
+  name          String
+  phone         String?
+  role          UserRole             @default(CUSTOMER)
+  status        UserStatus           @default(ACTIVE)
+  sessions      AuthSession[]
+  tokens        AuthToken[]
+  photographer  PhotographerProfile?
+  articles      Article[]
+  createdShoots ShootBooking[]       @relation("ShootCreator")
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
 
   @@index([role, status])
 }
 
 model Article {
-  id           String        @id @default(uuid()) @db.Uuid
-  authorId     String        @db.Uuid
-  author       User          @relation(fields: [authorId], references: [id], onDelete: Restrict)
-  slug         String        @unique
+  id           String         @id @default(uuid()) @db.Uuid
+  authorId     String         @db.Uuid
+  author       User           @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  slug         String         @unique
   title        String
   excerpt      String?
   content      Json
-  coverAssetId String?       @db.Uuid
-  status       ArticleStatus @default(DRAFT)
+  coverAssetId String?        @db.Uuid
+  status       ArticleStatus  @default(DRAFT)
   publishedAt  DateTime?
   assets       ArticleAsset[]
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
 
   @@index([status, publishedAt])
   @@index([authorId, createdAt])
@@ -131,17 +152,20 @@ model AuthToken {
 }
 
 model PhotographerProfile {
-  id              String      @id @default(uuid()) @db.Uuid
-  userId          String      @unique @db.Uuid
-  user            User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  id              String                    @id @default(uuid()) @db.Uuid
+  userId          String                    @unique @db.Uuid
+  user            User                      @relation(fields: [userId], references: [id], onDelete: Restrict)
   displayName     String
   bio             String?
-  styles          String[]    @default([])
-  experienceYears Int         @default(0)
-  isAvailable     Boolean     @default(true)
-  createdAt       DateTime    @default(now())
-  updatedAt       DateTime    @updatedAt
+  styles          String[]                  @default([])
+  experienceYears Int                       @default(0)
+  isAvailable     Boolean                   @default(true)
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
   portfolios      Portfolio[]
+  weeklyHours     PhotographerWeeklyHours[]
+  timeBlocks      PhotographerTimeBlock[]
+  shoots          ShootBooking[]
 
   @@index([isAvailable])
 }
@@ -232,8 +256,88 @@ model ServicePackage {
   styleTags           String[]        @default([])
   coverImageUrl       String?
   status              PackageStatus   @default(DRAFT)
+  shoots              ShootBooking[]
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
 
   @@index([categoryId, status, priceVnd])
+}
+
+model PhotographerWeeklyHours {
+  id             String              @id @default(uuid()) @db.Uuid
+  photographerId String              @db.Uuid
+  photographer   PhotographerProfile @relation(fields: [photographerId], references: [id], onDelete: Cascade)
+  weekday        Int
+  startMinute    Int
+  endMinute      Int
+
+  @@index([photographerId, weekday])
+}
+
+model PhotographerTimeBlock {
+  id             String              @id @default(uuid()) @db.Uuid
+  photographerId String              @db.Uuid
+  photographer   PhotographerProfile @relation(fields: [photographerId], references: [id], onDelete: Cascade)
+  startAt        DateTime
+  endAt          DateTime
+  reason         String?
+  createdAt      DateTime            @default(now())
+
+  @@index([photographerId, startAt, endAt])
+}
+
+model ShootBooking {
+  id             String               @id @default(uuid()) @db.Uuid
+  photographerId String               @db.Uuid
+  photographer   PhotographerProfile  @relation(fields: [photographerId], references: [id], onDelete: Restrict)
+  packageId      String?              @db.Uuid
+  package        ServicePackage?      @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  createdById    String               @db.Uuid
+  createdBy      User                 @relation("ShootCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  customerName   String
+  customerEmail  String?
+  location       String
+  note           String?
+  startAt        DateTime
+  endAt          DateTime
+  status         ShootStatus          @default(ASSIGNED)
+  photos         ShootPhoto[]
+  history        ShootStatusHistory[]
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  @@index([photographerId, startAt, endAt])
+  @@index([status, startAt])
+}
+
+model ShootStatusHistory {
+  id         String       @id @default(uuid()) @db.Uuid
+  bookingId  String       @db.Uuid
+  booking    ShootBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  actorId    String       @db.Uuid
+  fromStatus ShootStatus?
+  toStatus   ShootStatus
+  createdAt  DateTime     @default(now())
+
+  @@index([bookingId, createdAt])
+}
+
+model ShootPhoto {
+  id                  String           @id @default(uuid()) @db.Uuid
+  bookingId           String           @db.Uuid
+  booking             ShootBooking     @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  uploaderUserId      String           @db.Uuid
+  objectKey           String           @unique
+  originalName        String
+  contentType         String
+  sizeBytes           Int
+  kind                ShootPhotoKind
+  status              ShootPhotoStatus @default(PENDING)
+  uploadExpiresAt     DateTime
+  revisionNote        String?
+  revisionRequestedAt DateTime?
+  revisionDoneAt      DateTime?
+  createdAt           DateTime         @default(now())
+
+  @@index([bookingId, status, kind])
 }

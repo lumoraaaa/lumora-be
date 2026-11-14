@@ -1,0 +1,541 @@
+import { randomUUID } from 'node:crypto';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import type { Prisma, ShootStatus } from '../../generated/prisma/client.js';
+import { PrismaService } from '../database/prisma.service.js';
+import { PortfolioStorageService } from '../portfolio/portfolio-storage.service.js';
+import type { AuthUser } from '../auth/auth.types.js';
+import type {
+  CreateShootDto,
+  CreateTimeBlockDto,
+  ReplaceWeeklyHoursDto,
+  ShootPhotoUploadDto,
+  ShootQueryDto,
+} from './shoots.dto.js';
+
+const bookingListInclude = {
+  photographer: { select: { id: true, displayName: true, userId: true } },
+  package: { select: { id: true, name: true } },
+} as const;
+const bookingInclude = {
+  ...bookingListInclude,
+  photos: {
+    where: { status: 'READY' as const },
+    orderBy: { createdAt: 'asc' as const },
+  },
+  history: { orderBy: { createdAt: 'asc' as const } },
+} as const;
+const activeStatuses: ShootStatus[] = [
+  'ASSIGNED',
+  'IN_PROGRESS',
+  'SHOT',
+  'EDITING',
+  'DELIVERED',
+];
+
+function range(startAt: string, endAt: string, maxHours = 12) {
+  const start = new Date(startAt);
+  const end = new Date(endAt);
+  if (
+    !Number.isFinite(start.getTime()) ||
+    !Number.isFinite(end.getTime()) ||
+    end <= start ||
+    end.getTime() - start.getTime() > maxHours * 3600000
+  )
+    throw new BadRequestException(
+      `Khoảng thời gian phải dài tối đa ${maxHours} giờ và thời điểm kết thúc phải sau bắt đầu.`,
+    );
+  return { start, end };
+}
+
+function localTime(date: Date) {
+  const local = new Date(date.getTime() + 7 * 3600000);
+  return {
+    day: local.toISOString().slice(0, 10),
+    weekday: local.getUTCDay(),
+    minute: local.getUTCHours() * 60 + local.getUTCMinutes(),
+  };
+}
+
+function fitsWeekly(
+  start: Date,
+  end: Date,
+  slots: { weekday: number; startMinute: number; endMinute: number }[],
+) {
+  const a = localTime(start);
+  const b = localTime(end);
+  return (
+    a.day === b.day &&
+    slots.some(
+      (slot) =>
+        slot.weekday === a.weekday &&
+        slot.startMinute <= a.minute &&
+        b.minute <= slot.endMinute,
+    )
+  );
+}
+
+@Injectable()
+export class ShootsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: PortfolioStorageService,
+  ) {}
+
+  private async profile(userId: string) {
+    const profile = await this.prisma.photographerProfile.findUnique({
+      where: { userId },
+    });
+    if (!profile)
+      throw new NotFoundException('Không tìm thấy hồ sơ nhiếp ảnh gia.');
+    return profile;
+  }
+
+  async dashboard(user: AuthUser) {
+    const profile = await this.profile(user.id);
+    const [upcoming, active, delivered, next] = await Promise.all([
+      this.prisma.shootBooking.count({
+        where: {
+          photographerId: profile.id,
+          startAt: { gte: new Date() },
+          status: { in: activeStatuses },
+        },
+      }),
+      this.prisma.shootBooking.count({
+        where: {
+          photographerId: profile.id,
+          status: { in: ['IN_PROGRESS', 'SHOT', 'EDITING'] },
+        },
+      }),
+      this.prisma.shootBooking.count({
+        where: {
+          photographerId: profile.id,
+          status: { in: ['DELIVERED', 'COMPLETED'] },
+        },
+      }),
+      this.prisma.shootBooking.findFirst({
+        where: {
+          photographerId: profile.id,
+          startAt: { gte: new Date() },
+          status: { in: activeStatuses },
+        },
+        include: bookingListInclude,
+        orderBy: { startAt: 'asc' },
+      }),
+    ]);
+    return { profile, upcoming, active, delivered, next };
+  }
+
+  async schedule(user: AuthUser) {
+    const profile = await this.profile(user.id);
+    const [slots, blocks] = await Promise.all([
+      this.prisma.photographerWeeklyHours.findMany({
+        where: { photographerId: profile.id },
+        orderBy: [{ weekday: 'asc' }, { startMinute: 'asc' }],
+      }),
+      this.prisma.photographerTimeBlock.findMany({
+        where: { photographerId: profile.id, endAt: { gte: new Date() } },
+        orderBy: { startAt: 'asc' },
+      }),
+    ]);
+    return { slots, blocks };
+  }
+
+  async replaceWeekly(user: AuthUser, dto: ReplaceWeeklyHoursDto) {
+    const profile = await this.profile(user.id);
+    const slots = [...dto.slots].sort(
+      (a, b) => a.weekday - b.weekday || a.startMinute - b.startMinute,
+    );
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i];
+      if (
+        s.endMinute <= s.startMinute ||
+        (i > 0 &&
+          slots[i - 1].weekday === s.weekday &&
+          slots[i - 1].endMinute > s.startMinute)
+      )
+        throw new BadRequestException(
+          'Các ca trong cùng ngày phải hợp lệ và không trùng nhau.',
+        );
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${profile.id}))`;
+      const future = await tx.shootBooking.findMany({
+        where: {
+          photographerId: profile.id,
+          startAt: { gte: new Date() },
+          status: { in: activeStatuses },
+        },
+      });
+      if (future.some((item) => !fitsWeekly(item.startAt, item.endAt, slots)))
+        throw new BadRequestException(
+          'Lịch mới xung đột với buổi chụp đã phân công.',
+        );
+      await tx.photographerWeeklyHours.deleteMany({
+        where: { photographerId: profile.id },
+      });
+      if (slots.length)
+        await tx.photographerWeeklyHours.createMany({
+          data: slots.map((s) => ({ ...s, photographerId: profile.id })),
+        });
+    });
+    return this.schedule(user);
+  }
+
+  async addBlock(user: AuthUser, dto: CreateTimeBlockDto) {
+    const profile = await this.profile(user.id);
+    const { start, end } = range(dto.startAt, dto.endAt, 24 * 30);
+    if (start < new Date())
+      throw new BadRequestException(
+        'Chỉ có thể thêm thời gian bận trong tương lai.',
+      );
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${profile.id}))`;
+      const booking = await tx.shootBooking.findFirst({
+        where: {
+          photographerId: profile.id,
+          status: { in: activeStatuses },
+          startAt: { lt: end },
+          endAt: { gt: start },
+        },
+      });
+      const block = await tx.photographerTimeBlock.findFirst({
+        where: {
+          photographerId: profile.id,
+          startAt: { lt: end },
+          endAt: { gt: start },
+        },
+      });
+      if (booking || block)
+        throw new BadRequestException('Khoảng bận trùng lịch đã có.');
+      await tx.photographerTimeBlock.create({
+        data: {
+          photographerId: profile.id,
+          startAt: start,
+          endAt: end,
+          reason: dto.reason?.trim(),
+        },
+      });
+    });
+    return this.schedule(user);
+  }
+
+  async removeBlock(user: AuthUser, id: string) {
+    const profile = await this.profile(user.id);
+    const result = await this.prisma.photographerTimeBlock.deleteMany({
+      where: { id, photographerId: profile.id },
+    });
+    if (!result.count)
+      throw new NotFoundException('Không tìm thấy khoảng bận.');
+    return { ok: true };
+  }
+
+  async list(user: AuthUser, query: ShootQueryDto) {
+    const profileId =
+      user.role === 'PHOTOGRAPHER'
+        ? (await this.profile(user.id)).id
+        : undefined;
+    const where: Prisma.ShootBookingWhereInput = {
+      ...(profileId ? { photographerId: profileId } : {}),
+      ...(query.status ? { status: query.status as ShootStatus } : {}),
+      ...(query.q?.trim()
+        ? {
+            OR: [
+              {
+                customerName: { contains: query.q.trim(), mode: 'insensitive' },
+              },
+              { location: { contains: query.q.trim(), mode: 'insensitive' } },
+              {
+                photographer: {
+                  displayName: {
+                    contains: query.q.trim(),
+                    mode: 'insensitive',
+                  },
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.prisma.shootBooking.findMany({
+        where,
+        include: bookingListInclude,
+        orderBy: [{ [query.sort]: query.order }, { id: 'asc' }],
+        skip: (query.page - 1) * query.perPage,
+        take: query.perPage,
+      }),
+      this.prisma.shootBooking.count({ where }),
+    ]);
+    return { rows, total };
+  }
+
+  async get(user: AuthUser, id: string) {
+    const item = await this.prisma.shootBooking.findUnique({
+      where: { id },
+      include: bookingInclude,
+    });
+    if (
+      !item ||
+      (user.role === 'PHOTOGRAPHER' && item.photographer.userId !== user.id)
+    )
+      throw new NotFoundException('Không tìm thấy công việc.');
+    return item;
+  }
+
+  async create(user: AuthUser, dto: CreateShootDto) {
+    const { start, end } = range(dto.startAt, dto.endAt);
+    if (start < new Date())
+      throw new BadRequestException('Thời gian chụp phải ở trong tương lai.');
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${dto.photographerId}))`;
+      const profile = await tx.photographerProfile.findUnique({
+        where: { id: dto.photographerId },
+        include: { user: true, weeklyHours: true },
+      });
+      if (!profile || profile.user.status !== 'ACTIVE' || !profile.isAvailable)
+        throw new BadRequestException('Nhiếp ảnh gia chưa sẵn sàng nhận lịch.');
+      if (!fitsWeekly(start, end, profile.weeklyHours))
+        throw new BadRequestException('Giờ chụp nằm ngoài lịch làm việc.');
+      const booking = await tx.shootBooking.findFirst({
+        where: {
+          photographerId: profile.id,
+          status: { in: activeStatuses },
+          startAt: { lt: end },
+          endAt: { gt: start },
+        },
+      });
+      const block = await tx.photographerTimeBlock.findFirst({
+        where: {
+          photographerId: profile.id,
+          startAt: { lt: end },
+          endAt: { gt: start },
+        },
+      });
+      if (booking || block)
+        throw new BadRequestException(
+          'Nhiếp ảnh gia đã có lịch trong khoảng này.',
+        );
+      if (
+        dto.packageId &&
+        !(await tx.servicePackage.findUnique({ where: { id: dto.packageId } }))
+      )
+        throw new BadRequestException('Gói chụp không tồn tại.');
+      return tx.shootBooking.create({
+        data: {
+          photographerId: profile.id,
+          packageId: dto.packageId,
+          createdById: user.id,
+          customerName: dto.customerName.trim(),
+          customerEmail: dto.customerEmail?.trim().toLowerCase(),
+          location: dto.location.trim(),
+          note: dto.note?.trim(),
+          startAt: start,
+          endAt: end,
+          history: { create: { actorId: user.id, toStatus: 'ASSIGNED' } },
+        },
+        include: bookingInclude,
+      });
+    });
+  }
+
+  async transition(user: AuthUser, id: string, next: ShootStatus) {
+    await this.get(user, id);
+    return this.prisma.$transaction(async (tx) => {
+      const item = await tx.shootBooking.findUniqueOrThrow({
+        where: { id },
+        include: { photos: true },
+      });
+      const steps: ShootStatus[] = [
+        'ASSIGNED',
+        'IN_PROGRESS',
+        'SHOT',
+        'EDITING',
+        'DELIVERED',
+      ];
+      const allowed =
+        user.role === 'ADMIN'
+          ? (next === 'CANCELLED' &&
+              !['CANCELLED', 'COMPLETED'].includes(item.status)) ||
+            (next === 'COMPLETED' && item.status === 'DELIVERED')
+          : steps.indexOf(next) === steps.indexOf(item.status) + 1 &&
+            steps.includes(next);
+      if (!allowed)
+        throw new BadRequestException('Chuyển trạng thái không hợp lệ.');
+      if (
+        next === 'DELIVERED' &&
+        (!item.photos.some((p) => p.kind === 'FINAL' && p.status === 'READY') ||
+          item.photos.some((p) => p.revisionNote && !p.revisionDoneAt))
+      )
+        throw new BadRequestException(
+          'Cần ít nhất một ảnh thành phẩm hợp lệ trước khi bàn giao.',
+        );
+      const updated = await tx.shootBooking.update({
+        where: { id },
+        data: { status: next },
+        include: bookingInclude,
+      });
+      await tx.shootStatusHistory.create({
+        data: {
+          bookingId: id,
+          actorId: user.id,
+          fromStatus: item.status,
+          toStatus: next,
+        },
+      });
+      return updated;
+    });
+  }
+
+  async startPhoto(
+    user: AuthUser,
+    bookingId: string,
+    dto: ShootPhotoUploadDto,
+  ) {
+    const booking = await this.get(user, bookingId);
+    if (!['SHOT', 'EDITING'].includes(booking.status))
+      throw new BadRequestException(
+        'Chỉ tải ảnh trong giai đoạn chụp hoặc hậu kỳ.',
+      );
+    const objectKey = `shoots/${bookingId}/${randomUUID()}`;
+    const photo = await this.prisma.shootPhoto.create({
+      data: {
+        bookingId,
+        uploaderUserId: user.id,
+        objectKey,
+        originalName: dto.fileName,
+        contentType: dto.contentType,
+        sizeBytes: dto.sizeBytes,
+        kind: dto.kind,
+        uploadExpiresAt: new Date(Date.now() + 15 * 60 * 1000),
+      },
+    });
+    try {
+      return {
+        photoId: photo.id,
+        uploadUrl: await this.storage.uploadUrl(objectKey, dto.contentType),
+      };
+    } catch (error) {
+      await this.prisma.shootPhoto.delete({ where: { id: photo.id } });
+      throw error;
+    }
+  }
+
+  async completePhoto(user: AuthUser, bookingId: string, photoId: string) {
+    await this.get(user, bookingId);
+    const photo = await this.prisma.shootPhoto.findFirst({
+      where: { id: photoId, bookingId },
+    });
+    if (!photo) throw new NotFoundException('Không tìm thấy ảnh.');
+    if (photo.revisionNote)
+      throw new BadRequestException('Không thể xóa ảnh có yêu cầu chỉnh sửa.');
+    if (photo.status !== 'PENDING' || photo.uploadExpiresAt < new Date())
+      throw new BadRequestException('Lượt tải ảnh đã hết hạn hoặc hoàn tất.');
+    await this.storage.verifyImage(
+      photo.objectKey,
+      photo.contentType,
+      photo.sizeBytes,
+    );
+    await this.prisma.shootPhoto.update({
+      where: { id: photoId },
+      data: { status: 'READY' },
+    });
+    return this.get(user, bookingId);
+  }
+
+  async photoUrl(user: AuthUser, bookingId: string, photoId: string) {
+    await this.get(user, bookingId);
+    const photo = await this.prisma.shootPhoto.findFirst({
+      where: { id: photoId, bookingId, status: 'READY' },
+    });
+    if (!photo) throw new NotFoundException('Không tìm thấy ảnh.');
+    return { url: await this.storage.viewUrl(photo.objectKey) };
+  }
+
+  async removePhoto(user: AuthUser, bookingId: string, photoId: string) {
+    const booking = await this.get(user, bookingId);
+    if (['DELIVERED', 'COMPLETED', 'CANCELLED'].includes(booking.status))
+      throw new BadRequestException(
+        'Không thể xóa ảnh sau khi bàn giao hoặc đóng công việc.',
+      );
+    const photo = await this.prisma.shootPhoto.findFirst({
+      where: { id: photoId, bookingId },
+    });
+    if (!photo) throw new NotFoundException('Không tìm thấy ảnh.');
+    await this.storage.remove(photo.objectKey);
+    await this.prisma.shootPhoto.delete({ where: { id: photoId } });
+    return { ok: true };
+  }
+
+  async requestRevision(
+    user: AuthUser,
+    bookingId: string,
+    photoId: string,
+    note: string,
+  ) {
+    const booking = await this.get(user, bookingId);
+    if (!['DELIVERED', 'EDITING'].includes(booking.status))
+      throw new BadRequestException('Chưa thể yêu cầu chỉnh sửa ảnh.');
+    const photo = await this.prisma.shootPhoto.findFirst({
+      where: { id: photoId, bookingId, status: 'READY', kind: 'FINAL' },
+    });
+    if (!photo) throw new NotFoundException('Không tìm thấy ảnh thành phẩm.');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.shootPhoto.update({
+        where: { id: photoId },
+        data: {
+          revisionNote: note.trim(),
+          revisionRequestedAt: new Date(),
+          revisionDoneAt: null,
+        },
+      });
+      if (booking.status === 'DELIVERED') {
+        await tx.shootBooking.update({
+          where: { id: bookingId },
+          data: { status: 'EDITING' },
+        });
+        await tx.shootStatusHistory.create({
+          data: {
+            bookingId,
+            actorId: user.id,
+            fromStatus: 'DELIVERED',
+            toStatus: 'EDITING',
+          },
+        });
+      }
+    });
+    return this.get(user, bookingId);
+  }
+
+  async resolveRevision(user: AuthUser, bookingId: string, photoId: string) {
+    const booking = await this.get(user, bookingId);
+    if (booking.status !== 'EDITING')
+      throw new BadRequestException('Công việc không ở giai đoạn chỉnh sửa.');
+    const photo = await this.prisma.shootPhoto.findFirst({
+      where: { id: photoId, bookingId, status: 'READY' },
+    });
+    if (!photo?.revisionNote)
+      throw new NotFoundException('Không tìm thấy yêu cầu chỉnh sửa.');
+    const replacement = await this.prisma.shootPhoto.findFirst({
+      where: {
+        bookingId,
+        id: { not: photoId },
+        kind: 'FINAL',
+        status: 'READY',
+        createdAt: { gt: photo.revisionRequestedAt ?? photo.createdAt },
+      },
+    });
+    if (!replacement)
+      throw new BadRequestException(
+        'Hãy tải ảnh thành phẩm mới trước khi đánh dấu đã xử lý.',
+      );
+    await this.prisma.shootPhoto.update({
+      where: { id: photoId },
+      data: { revisionDoneAt: new Date() },
+    });
+    return this.get(user, bookingId);
+  }
+}
