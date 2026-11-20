@@ -209,21 +209,22 @@ model PortfolioPhoto {
 }
 
 model StudioSettings {
-  id                 String   @id @default("lumora")
-  name               String   @default("Lumora")
-  tagline            String?
-  introduction       String?
-  logoUrl            String?
-  bannerUrl          String?
-  address            String?
-  serviceAreas       String[] @default([])
-  contactEmail       String?
-  contactPhone       String?
-  openingHours       Json?
-  depositPolicy      String?
-  reschedulePolicy   String?
-  cancellationPolicy String?
-  updatedAt          DateTime @updatedAt
+  id                   String   @id @default("lumora")
+  name                 String   @default("Lumora")
+  tagline              String?
+  introduction         String?
+  logoUrl              String?
+  bannerUrl            String?
+  address              String?
+  serviceAreas         String[] @default([])
+  contactEmail         String?
+  contactPhone         String?
+  openingHours         Json?
+  bookingBufferMinutes Int      @default(0)
+  depositPolicy        String?
+  reschedulePolicy     String?
+  cancellationPolicy   String?
+  updatedAt            DateTime @updatedAt
 }
 
 model ServiceCategory {

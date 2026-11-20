@@ -300,12 +300,17 @@ export class ShootsService {
         throw new BadRequestException('Nhiếp ảnh gia chưa sẵn sàng nhận lịch.');
       if (!fitsWeekly(start, end, profile.weeklyHours))
         throw new BadRequestException('Giờ chụp nằm ngoài lịch làm việc.');
+      const studio = await tx.studioSettings.findUnique({
+        where: { id: 'lumora' },
+        select: { bookingBufferMinutes: true },
+      });
+      const bufferMs = (studio?.bookingBufferMinutes ?? 0) * 60_000;
       const booking = await tx.shootBooking.findFirst({
         where: {
           photographerId: profile.id,
           status: { in: activeStatuses },
-          startAt: { lt: end },
-          endAt: { gt: start },
+          startAt: { lt: new Date(end.getTime() + bufferMs) },
+          endAt: { gt: new Date(start.getTime() - bufferMs) },
         },
       });
       const block = await tx.photographerTimeBlock.findFirst({

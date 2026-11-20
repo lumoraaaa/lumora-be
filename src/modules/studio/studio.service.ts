@@ -15,6 +15,7 @@ export class StudioService {
         id: 'lumora',
         name: 'Lumora',
         serviceAreas: [],
+        bookingBufferMinutes: 0,
       }
     );
   }

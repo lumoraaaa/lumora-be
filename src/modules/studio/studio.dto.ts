@@ -3,11 +3,14 @@ import {
   IsArray,
   IsEmail,
   IsObject,
+  IsInt,
   IsOptional,
   IsString,
   IsUrl,
   MaxLength,
   MinLength,
+  Min,
+  Max,
 } from 'class-validator';
 
 export class UpdateStudioDto {
@@ -49,6 +52,11 @@ export class UpdateStudioDto {
   @IsOptional()
   @IsObject()
   openingHours?: Record<string, unknown>;
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(180)
+  bookingBufferMinutes?: number;
   @IsOptional()
   @IsString()
   @MaxLength(3000)
