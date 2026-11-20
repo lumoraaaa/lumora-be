@@ -7,6 +7,7 @@ import {
 import type { Prisma, ShootStatus } from '../../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { PortfolioStorageService } from '../portfolio/portfolio-storage.service.js';
+import { bufferedInterval } from '../availability/availability.service.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import type {
   CreateShootDto,
@@ -30,6 +31,7 @@ const bookingInclude = {
 } as const;
 const activeStatuses: ShootStatus[] = [
   'ASSIGNED',
+  'CONFIRMED',
   'IN_PROGRESS',
   'SHOT',
   'EDITING',
@@ -174,6 +176,18 @@ export class ShootsService {
         throw new BadRequestException(
           'Lịch mới xung đột với buổi chụp đã phân công.',
         );
+      const pending = await tx.shootBooking.findMany({
+        where: {
+          photographerId: profile.id,
+          status: 'PENDING_DEPOSIT',
+          holdExpiresAt: { gt: new Date() },
+          startAt: { gte: new Date() },
+        },
+      });
+      if (pending.some((item) => !fitsWeekly(item.startAt, item.endAt, slots)))
+        throw new BadRequestException(
+          'Lịch mới xung đột với lượt giữ chỗ đang hiệu lực.',
+        );
       await tx.photographerWeeklyHours.deleteMany({
         where: { photographerId: profile.id },
       });
@@ -209,7 +223,16 @@ export class ShootsService {
           endAt: { gt: start },
         },
       });
-      if (booking || block)
+      const hold = await tx.resourceHold.findFirst({
+        where: {
+          resourceKey: `PHOTOGRAPHER:${profile.id}`,
+          releasedAt: null,
+          expiresAt: { gt: new Date() },
+          startAt: { lt: end },
+          endAt: { gt: start },
+        },
+      });
+      if (booking || block || hold)
         throw new BadRequestException('Khoảng bận trùng lịch đã có.');
       await tx.photographerTimeBlock.create({
         data: {
@@ -239,22 +262,51 @@ export class ShootsService {
         ? (await this.profile(user.id)).id
         : undefined;
     const where: Prisma.ShootBookingWhereInput = {
-      ...(profileId ? { photographerId: profileId } : {}),
+      ...(profileId
+        ? {
+            photographerId: profileId,
+            OR: [
+              { customerId: null },
+              {
+                status: {
+                  in: [
+                    'CONFIRMED',
+                    'IN_PROGRESS',
+                    'SHOT',
+                    'PHOTO_SELECTION',
+                    'EDITING',
+                    'DELIVERED',
+                    'COMPLETED',
+                  ],
+                },
+              },
+            ],
+          }
+        : {}),
       ...(query.status ? { status: query.status as ShootStatus } : {}),
       ...(query.q?.trim()
         ? {
-            OR: [
+            AND: [
               {
-                customerName: { contains: query.q.trim(), mode: 'insensitive' },
-              },
-              { location: { contains: query.q.trim(), mode: 'insensitive' } },
-              {
-                photographer: {
-                  displayName: {
-                    contains: query.q.trim(),
-                    mode: 'insensitive',
+                OR: [
+                  {
+                    customerName: {
+                      contains: query.q.trim(),
+                      mode: 'insensitive',
+                    },
                   },
-                },
+                  {
+                    location: { contains: query.q.trim(), mode: 'insensitive' },
+                  },
+                  {
+                    photographer: {
+                      displayName: {
+                        contains: query.q.trim(),
+                        mode: 'insensitive',
+                      },
+                    },
+                  },
+                ],
               },
             ],
           }
@@ -280,7 +332,18 @@ export class ShootsService {
     });
     if (
       !item ||
-      (user.role === 'PHOTOGRAPHER' && item.photographer.userId !== user.id)
+      (user.role === 'PHOTOGRAPHER' &&
+        (item.photographer.userId !== user.id ||
+          (item.customerId !== null &&
+            ![
+              'CONFIRMED',
+              'IN_PROGRESS',
+              'SHOT',
+              'PHOTO_SELECTION',
+              'EDITING',
+              'DELIVERED',
+              'COMPLETED',
+            ].includes(item.status))))
     )
       throw new NotFoundException('Không tìm thấy công việc.');
     return item;
@@ -305,6 +368,11 @@ export class ShootsService {
         select: { bookingBufferMinutes: true },
       });
       const bufferMs = (studio?.bookingBufferMinutes ?? 0) * 60_000;
+      const proposedHold = bufferedInterval(
+        start,
+        end,
+        studio?.bookingBufferMinutes ?? 0,
+      );
       const booking = await tx.shootBooking.findFirst({
         where: {
           photographerId: profile.id,
@@ -320,7 +388,16 @@ export class ShootsService {
           endAt: { gt: start },
         },
       });
-      if (booking || block)
+      const hold = await tx.resourceHold.findFirst({
+        where: {
+          resourceKey: `PHOTOGRAPHER:${profile.id}`,
+          releasedAt: null,
+          expiresAt: { gt: new Date() },
+          startAt: { lt: proposedHold.endAt },
+          endAt: { gt: proposedHold.startAt },
+        },
+      });
+      if (booking || block || hold)
         throw new BadRequestException(
           'Nhiếp ảnh gia đã có lịch trong khoảng này.',
         );
@@ -354,20 +431,20 @@ export class ShootsService {
         where: { id },
         include: { photos: true },
       });
-      const steps: ShootStatus[] = [
-        'ASSIGNED',
-        'IN_PROGRESS',
-        'SHOT',
-        'EDITING',
-        'DELIVERED',
-      ];
+      const photographerNext: Partial<Record<ShootStatus, ShootStatus[]>> = {
+        ASSIGNED: ['IN_PROGRESS'],
+        CONFIRMED: ['IN_PROGRESS'],
+        IN_PROGRESS: ['SHOT'],
+        SHOT: ['PHOTO_SELECTION', 'EDITING'],
+        PHOTO_SELECTION: ['EDITING'],
+        EDITING: ['DELIVERED'],
+      };
       const allowed =
         user.role === 'ADMIN'
           ? (next === 'CANCELLED' &&
-              !['CANCELLED', 'COMPLETED'].includes(item.status)) ||
+              !['CANCELLED', 'COMPLETED', 'EXPIRED'].includes(item.status)) ||
             (next === 'COMPLETED' && item.status === 'DELIVERED')
-          : steps.indexOf(next) === steps.indexOf(item.status) + 1 &&
-            steps.includes(next);
+          : (photographerNext[item.status] ?? []).includes(next);
       if (!allowed)
         throw new BadRequestException('Chuyển trạng thái không hợp lệ.');
       if (
@@ -383,6 +460,12 @@ export class ShootsService {
         data: { status: next },
         include: bookingInclude,
       });
+      if (next === 'CANCELLED' && item.status === 'PENDING_DEPOSIT') {
+        await tx.resourceHold.updateMany({
+          where: { bookingId: id, releasedAt: null },
+          data: { releasedAt: new Date() },
+        });
+      }
       await tx.shootStatusHistory.create({
         data: {
           bookingId: id,

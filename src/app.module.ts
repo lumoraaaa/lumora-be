@@ -10,6 +10,7 @@ import { PortfolioModule } from './modules/portfolio/portfolio.module.js';
 import { ArticlesModule } from './modules/articles/articles.module.js';
 import { ShootsModule } from './modules/shoots/shoots.module.js';
 import { AvailabilityModule } from './modules/availability/availability.module.js';
+import { BookingsModule } from './modules/bookings/bookings.module.js';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { AvailabilityModule } from './modules/availability/availability.module.j
     ArticlesModule,
     ShootsModule,
     AvailabilityModule,
+    BookingsModule,
   ],
 })
 export class AppModule {}

@@ -63,4 +63,25 @@ describe('availability calculation', () => {
         ?.availablePhotographers,
     ).toBe(2);
   });
+
+  it('excludes active resource holds from available slots', () => {
+    const hold = {
+      startAt: new Date('2026-11-24T02:00:00Z'),
+      endAt: new Date('2026-11-24T03:00:00Z'),
+    };
+    const slots = calculateAvailableSlots({
+      dayStartUtc,
+      durationMinutes: 60,
+      studioHours: { start: 540, end: 720 },
+      bufferMinutes: 0,
+      photographers: [{ ...resource(), holds: [hold] }],
+      now: new Date('2026-11-20T00:00:00Z'),
+    });
+    expect(
+      slots.some((slot) => slot.startAt === hold.startAt.toISOString()),
+    ).toBe(false);
+    expect(
+      slots.some((slot) => slot.startAt === hold.endAt.toISOString()),
+    ).toBe(true);
+  });
 });

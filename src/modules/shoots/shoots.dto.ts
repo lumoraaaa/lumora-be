@@ -51,6 +51,7 @@ export class ShootStatusDto {
   @IsIn([
     'IN_PROGRESS',
     'SHOT',
+    'PHOTO_SELECTION',
     'EDITING',
     'DELIVERED',
     'COMPLETED',
@@ -59,6 +60,7 @@ export class ShootStatusDto {
   status!:
     | 'IN_PROGRESS'
     | 'SHOT'
+    | 'PHOTO_SELECTION'
     | 'EDITING'
     | 'DELIVERED'
     | 'COMPLETED'

@@ -30,7 +30,21 @@ type PhotographerSchedule = {
   weeklyHours: { startMinute: number; endMinute: number }[];
   timeBlocks: Interval[];
   shoots: Interval[];
+  holds?: Interval[];
 };
+
+export function bufferedInterval(
+  startAt: Date,
+  endAt: Date,
+  bufferMinutes: number,
+) {
+  return {
+    startAt: new Date(
+      startAt.getTime() - Math.ceil(bufferMinutes / 2) * MINUTE,
+    ),
+    endAt: new Date(endAt.getTime() + Math.floor(bufferMinutes / 2) * MINUTE),
+  };
+}
 
 export function parseStudioHours(
   value: unknown,
@@ -75,6 +89,7 @@ export function calculateAvailableSlots(input: {
     const startAt = new Date(dayStartUtc.getTime() + startMinute * MINUTE);
     if (startAt <= now) continue;
     const endAt = new Date(startAt.getTime() + durationMinutes * MINUTE);
+    const proposedHold = bufferedInterval(startAt, endAt, bufferMinutes);
     const availablePhotographers = photographers.filter(
       (person) =>
         person.weeklyHours.some(
@@ -90,6 +105,11 @@ export function calculateAvailableSlots(input: {
             startAt.getTime() <
               shoot.endAt.getTime() + bufferMinutes * MINUTE &&
             endAt.getTime() + bufferMinutes * MINUTE > shoot.startAt.getTime(),
+        ) &&
+        !person.holds?.some(
+          (hold) =>
+            proposedHold.startAt < hold.endAt &&
+            proposedHold.endAt > hold.startAt,
         ),
     ).length;
     if (availablePhotographers > 0) {
@@ -118,6 +138,7 @@ export class AvailabilityService {
     const dayStartUtc = new Date(dateAtUtc.getTime() - VIETNAM_OFFSET);
     const dayEndUtc = new Date(dayStartUtc.getTime() + 24 * 60 * MINUTE);
     const maximumBuffer = 180 * MINUTE;
+    const now = new Date();
     const [servicePackage, studio, photographers] = await Promise.all([
       this.prisma.servicePackage.findFirst({
         where: {
@@ -135,6 +156,7 @@ export class AvailabilityService {
           weeklyHours: { some: { weekday } },
         },
         select: {
+          id: true,
           weeklyHours: {
             where: { weekday },
             select: { startMinute: true, endMinute: true },
@@ -156,6 +178,24 @@ export class AvailabilityService {
     ]);
     if (!servicePackage)
       throw new NotFoundException('Không tìm thấy gói chụp công khai.');
+    const holds = await this.prisma.resourceHold.findMany({
+      where: {
+        resourceKey: {
+          in: photographers.map((person) => `PHOTOGRAPHER:${person.id}`),
+        },
+        releasedAt: null,
+        expiresAt: { gt: now },
+        startAt: { lt: new Date(dayEndUtc.getTime() + maximumBuffer) },
+        endAt: { gt: new Date(dayStartUtc.getTime() - maximumBuffer) },
+      },
+      select: { resourceKey: true, startAt: true, endAt: true },
+    });
+    const holdsByResource = new Map<string, Interval[]>();
+    for (const hold of holds) {
+      const list = holdsByResource.get(hold.resourceKey) ?? [];
+      list.push(hold);
+      holdsByResource.set(hold.resourceKey, list);
+    }
     const openingHours = studio?.openingHours;
     const dayHours =
       openingHours &&
@@ -173,8 +213,11 @@ export class AvailabilityService {
         durationMinutes: servicePackage.durationMinutes,
         studioHours: parseStudioHours(dayHours),
         bufferMinutes: studio?.bookingBufferMinutes ?? 0,
-        photographers,
-        now: new Date(),
+        photographers: photographers.map((person) => ({
+          ...person,
+          holds: holdsByResource.get(`PHOTOGRAPHER:${person.id}`) ?? [],
+        })),
+        now,
       }),
     };
   }
