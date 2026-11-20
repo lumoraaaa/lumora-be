@@ -14,9 +14,11 @@ import { CatalogService } from './catalog.service.js';
 import { AdminTableQueryDto } from '../admin-table.dto.js';
 import {
   CreateCategoryDto,
+  CreateAddOnDto,
   CreatePackageDto,
   ListPackagesDto,
   UpdateCategoryDto,
+  UpdateAddOnDto,
   UpdatePackageDto,
 } from './catalog.dto.js';
 
@@ -97,5 +99,27 @@ export class AdminCatalogController {
     @Body() dto: UpdatePackageDto,
   ) {
     return this.catalog.updatePackage(id, dto);
+  }
+
+  @Get('packages/:id/add-ons')
+  addOns(@Param('id', ParseUUIDPipe) id: string) {
+    return this.catalog.addOns(id);
+  }
+
+  @Post('packages/:id/add-ons')
+  createAddOn(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateAddOnDto,
+  ) {
+    return this.catalog.createAddOn(id, dto);
+  }
+
+  @Patch('packages/:id/add-ons/:addOnId')
+  updateAddOn(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('addOnId', ParseUUIDPipe) addOnId: string,
+    @Body() dto: UpdateAddOnDto,
+  ) {
+    return this.catalog.updateAddOn(id, addOnId, dto);
   }
 }

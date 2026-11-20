@@ -265,10 +265,27 @@ model ServicePackage {
   coverImageUrl       String?
   status              PackageStatus   @default(DRAFT)
   shoots              ShootBooking[]
+  addOns              ServiceAddOn[]
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
 
   @@index([categoryId, status, priceVnd])
+}
+
+model ServiceAddOn {
+  id          String         @id @default(uuid()) @db.Uuid
+  packageId   String         @db.Uuid
+  package     ServicePackage @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  name        String
+  description String?
+  priceVnd    Int
+  isActive    Boolean        @default(true)
+  sortOrder   Int            @default(0)
+  bookings    BookingAddOn[]
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([packageId, isActive, sortOrder])
 }
 
 model PhotographerWeeklyHours {
@@ -313,6 +330,7 @@ model ShootBooking {
   note                         String?
   packageNameSnapshot          String?
   priceSnapshotVnd             Int?
+  basePriceSnapshotVnd         Int?
   depositSnapshotVnd           Int?
   durationSnapshotMinutes      Int?
   deliveredPhotoSnapshotCount  Int?
@@ -324,6 +342,7 @@ model ShootBooking {
   cancellationPolicySnapshot   String?
   holdExpiresAt                DateTime?
   hold                         ResourceHold?
+  addOns                       BookingAddOn[]
   startAt                      DateTime
   endAt                        DateTime
   status                       ShootStatus          @default(ASSIGNED)
@@ -337,6 +356,20 @@ model ShootBooking {
   @@index([status, startAt])
   @@index([status, holdExpiresAt])
   @@index([customerId, createdAt])
+}
+
+model BookingAddOn {
+  id               String       @id @default(uuid()) @db.Uuid
+  bookingId        String       @db.Uuid
+  booking          ShootBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  addOnId          String       @db.Uuid
+  addOn            ServiceAddOn @relation(fields: [addOnId], references: [id], onDelete: Restrict)
+  nameSnapshot     String
+  priceSnapshotVnd Int
+  createdAt        DateTime     @default(now())
+
+  @@unique([bookingId, addOnId])
+  @@index([bookingId])
 }
 
 model ShootStatusHistory {

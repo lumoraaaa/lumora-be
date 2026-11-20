@@ -32,6 +32,7 @@ describe('Customer booking and hold (e2e)', () => {
   let studioBefore: { openingHours: unknown } | null = null;
   let categoryId = '';
   let packageId = '';
+  let addOnId = '';
   let customerAId = '';
   let customerBId = '';
 
@@ -128,6 +129,7 @@ describe('Customer booking and hold (e2e)', () => {
     await prisma.shootBooking.deleteMany({
       where: { customerId: { in: [customerAId, customerBId] } },
     });
+    if (addOnId) await prisma.serviceAddOn.delete({ where: { id: addOnId } });
     await prisma.photographerProfile.deleteMany({
       where: { user: { email: email('photographer') } },
     });
@@ -160,6 +162,7 @@ describe('Customer booking and hold (e2e)', () => {
     const server = app.getHttpServer();
     const a = request.agent(server);
     const b = request.agent(server);
+    const admin = request.agent(server);
     for (const [agent, name] of [
       [a, 'a'],
       [b, 'b'],
@@ -169,8 +172,24 @@ describe('Customer booking and hold (e2e)', () => {
         .send({ email: email(name), password })
         .expect(200);
     }
+    await admin
+      .post('/api/v1/auth/login')
+      .send({ email: email('admin'), password })
+      .expect(200);
+    const addOn = await admin
+      .post(`/api/v1/admin/packages/${packageId}/add-ons`)
+      .send({ name: 'Trang điểm', priceVnd: 250_000 })
+      .expect(201);
+    addOnId = addOn.body.id;
+    const catalog = await request(server).get('/api/v1/packages').expect(200);
+    expect(
+      catalog.body.find((item: { id: string }) => item.id === packageId).addOns,
+    ).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: addOnId })]),
+    );
     const payload = {
       packageId,
+      addOnIds: [addOnId],
       startAt,
       location: 'Studio',
       note: 'Ảnh chân dung',
@@ -178,7 +197,24 @@ describe('Customer booking and hold (e2e)', () => {
     };
     const first = await a.post('/api/v1/bookings').send(payload).expect(201);
     expect(first.body.status).toBe('PENDING_DEPOSIT');
-    expect(first.body.depositSnapshotVnd).toBe(300_000);
+    expect(first.body.basePriceSnapshotVnd).toBe(1_000_000);
+    expect(first.body.priceSnapshotVnd).toBe(1_250_000);
+    expect(first.body.depositSnapshotVnd).toBe(375_000);
+    expect(first.body.addOns).toEqual([
+      expect.objectContaining({
+        addOnId,
+        nameSnapshot: 'Trang điểm',
+        priceSnapshotVnd: 250_000,
+      }),
+    ]);
+    await a
+      .post('/api/v1/bookings')
+      .send({
+        ...payload,
+        addOnIds: [addOnId, addOnId],
+        idempotencyKey: `test-${suffix}-duplicate`,
+      })
+      .expect(400);
     expect(first.body.code).toMatch(/^LM-/);
     expect(new Date(first.body.holdExpiresAt).getTime()).toBeGreaterThan(
       Date.now(),
@@ -200,10 +236,31 @@ describe('Customer booking and hold (e2e)', () => {
       where: { id: packageId },
       data: { priceVnd: 2_000_000 },
     });
+    await admin
+      .patch(`/api/v1/admin/packages/${packageId}/add-ons/${addOnId}`)
+      .send({ name: 'Trang điểm mới', priceVnd: 400_000, isActive: false })
+      .expect(200);
     expect(
       (await a.get(`/api/v1/bookings/${first.body.id}`).expect(200)).body
         .priceSnapshotVnd,
-    ).toBe(1_000_000);
+    ).toBe(1_250_000);
+    expect(
+      (await a.get(`/api/v1/bookings/${first.body.id}`).expect(200)).body
+        .addOns[0],
+    ).toEqual(
+      expect.objectContaining({
+        nameSnapshot: 'Trang điểm',
+        priceSnapshotVnd: 250_000,
+      }),
+    );
+    await b
+      .post('/api/v1/bookings')
+      .send({
+        ...payload,
+        startAt: new Date(`${day}T05:00:00+07:00`).toISOString(),
+        idempotencyKey: `test-${suffix}-invalid`,
+      })
+      .expect(400);
 
     await prisma.shootBooking.update({
       where: { id: first.body.id },
@@ -219,7 +276,7 @@ describe('Customer booking and hold (e2e)', () => {
     ).toBe('EXPIRED');
     const second = await b
       .post('/api/v1/bookings')
-      .send({ ...payload, idempotencyKey: `test-${suffix}-two` })
+      .send({ ...payload, addOnIds: [], idempotencyKey: `test-${suffix}-two` })
       .expect(201);
     expect(second.body.priceSnapshotVnd).toBe(2_000_000);
     expect(second.body.depositSnapshotVnd).toBe(600_000);
@@ -237,22 +294,21 @@ describe('Customer booking and hold (e2e)', () => {
       ).releasedAt,
     ).not.toBeNull();
     const concurrent = await Promise.all([
-      a
-        .post('/api/v1/bookings')
-        .send({ ...payload, idempotencyKey: `test-${suffix}-three` }),
-      b
-        .post('/api/v1/bookings')
-        .send({ ...payload, idempotencyKey: `test-${suffix}-four` }),
+      a.post('/api/v1/bookings').send({
+        ...payload,
+        addOnIds: [],
+        idempotencyKey: `test-${suffix}-three`,
+      }),
+      b.post('/api/v1/bookings').send({
+        ...payload,
+        addOnIds: [],
+        idempotencyKey: `test-${suffix}-four`,
+      }),
     ]);
     expect(concurrent.map((result) => result.status).sort()).toEqual([
       201, 409,
     ]);
     const winner = concurrent.find((result) => result.status === 201);
-    const admin = request.agent(server);
-    await admin
-      .post('/api/v1/auth/login')
-      .send({ email: email('admin'), password })
-      .expect(200);
     await admin
       .patch(`/api/v1/admin/bookings/${winner?.body.id}/status`)
       .send({ status: 'CANCELLED' })

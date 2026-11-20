@@ -95,6 +95,30 @@ export class CreatePackageDto {
 
 export class UpdatePackageDto extends PartialType(CreatePackageDto) {}
 
+export class CreateAddOnDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(150)
+  name!: string;
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  description?: string;
+  @IsInt()
+  @Min(1)
+  @Max(100_000_000)
+  priceVnd!: number;
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  sortOrder?: number;
+}
+
+export class UpdateAddOnDto extends PartialType(CreateAddOnDto) {}
+
 export class ListPackagesDto {
   @IsOptional()
   @IsString()

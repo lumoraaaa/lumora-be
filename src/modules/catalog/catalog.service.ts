@@ -8,14 +8,20 @@ import { PrismaService } from '../database/prisma.service.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import type { AdminTableQueryDto } from '../admin-table.dto.js';
 import type {
+  CreateAddOnDto,
   CreateCategoryDto,
   CreatePackageDto,
   ListPackagesDto,
   UpdateCategoryDto,
+  UpdateAddOnDto,
   UpdatePackageDto,
 } from './catalog.dto.js';
 
 const categorySelect = { id: true, slug: true, name: true } as const;
+const publicAddOns = {
+  where: { isActive: true },
+  orderBy: [{ sortOrder: 'asc' as const }, { name: 'asc' as const }],
+};
 
 @Injectable()
 export class CatalogService {
@@ -122,7 +128,7 @@ export class CatalogService {
             }
           : {}),
       },
-      include: { category: { select: categorySelect } },
+      include: { category: { select: categorySelect }, addOns: publicAddOns },
       orderBy: [{ priceVnd: 'asc' }, { name: 'asc' }],
     });
   }
@@ -130,7 +136,7 @@ export class CatalogService {
   async publicPackage(slug: string) {
     const item = await this.prisma.servicePackage.findFirst({
       where: { slug, status: 'PUBLISHED', category: { isActive: true } },
-      include: { category: { select: categorySelect } },
+      include: { category: { select: categorySelect }, addOns: publicAddOns },
     });
     if (!item) throw new NotFoundException('Package not found');
     return item;
@@ -228,6 +234,51 @@ export class CatalogService {
     } catch (error) {
       this.uniqueOrThrow(error, 'Package slug already in use');
     }
+  }
+
+  async addOns(packageId: string) {
+    await this.getPackage(packageId);
+    return this.prisma.serviceAddOn.findMany({
+      where: { packageId },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    });
+  }
+
+  async createAddOn(packageId: string, dto: CreateAddOnDto) {
+    await this.getPackage(packageId);
+    const name = dto.name.trim();
+    if (name.length < 2)
+      throw new BadRequestException('Tên dịch vụ bổ sung cần ít nhất 2 ký tự.');
+    return this.prisma.serviceAddOn.create({
+      data: {
+        ...dto,
+        packageId,
+        name,
+        description: dto.description?.trim() || null,
+      },
+    });
+  }
+
+  async updateAddOn(packageId: string, id: string, dto: UpdateAddOnDto) {
+    const existing = await this.prisma.serviceAddOn.findFirst({
+      where: { id, packageId },
+      select: { id: true },
+    });
+    if (!existing)
+      throw new NotFoundException('Không tìm thấy dịch vụ bổ sung.');
+    const name = dto.name?.trim();
+    if (name !== undefined && name.length < 2)
+      throw new BadRequestException('Tên dịch vụ bổ sung cần ít nhất 2 ký tự.');
+    return this.prisma.serviceAddOn.update({
+      where: { id },
+      data: {
+        ...dto,
+        ...(name !== undefined ? { name } : {}),
+        ...(dto.description !== undefined
+          ? { description: dto.description.trim() || null }
+          : {}),
+      },
+    });
   }
 
   private async requireCategory(id: string) {

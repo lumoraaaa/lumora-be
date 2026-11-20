@@ -1,5 +1,7 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsInt,
   IsISO8601,
   IsOptional,
@@ -14,6 +16,12 @@ import {
 export class CreateBookingDto {
   @IsUUID()
   packageId!: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsUUID('all', { each: true })
+  addOnIds?: string[];
 
   @IsISO8601()
   startAt!: string;

@@ -175,6 +175,52 @@ async function main() {
     });
   }
 
+  const sampleAddOns = [
+    {
+      packageSlug: 'chan-dung-co-ban',
+      name: 'In ảnh 20×30',
+      description: 'Một bản in chất lượng cao.',
+      priceVnd: 180000,
+    },
+    {
+      packageSlug: 'chan-dung-co-ban',
+      name: 'Giao ảnh nhanh',
+      description: 'Ưu tiên bàn giao ảnh thành phẩm.',
+      priceVnd: 350000,
+    },
+    {
+      packageSlug: 'gia-dinh-am-ap',
+      name: 'Album mini',
+      description: 'Album in lưu giữ những khoảnh khắc của gia đình.',
+      priceVnd: 450000,
+    },
+    {
+      packageSlug: 'su-kien-than-mat',
+      name: 'Bộ ảnh in chọn lọc',
+      description: 'Tuyển chọn và in những khung hình đáng nhớ.',
+      priceVnd: 650000,
+    },
+  ];
+  for (const addOn of sampleAddOns) {
+    const servicePackage = await prisma.servicePackage.findUniqueOrThrow({
+      where: { slug: addOn.packageSlug },
+      select: { id: true },
+    });
+    const existing = await prisma.serviceAddOn.findFirst({
+      where: { packageId: servicePackage.id, name: addOn.name },
+      select: { id: true },
+    });
+    if (!existing)
+      await prisma.serviceAddOn.create({
+        data: {
+          packageId: servicePackage.id,
+          name: addOn.name,
+          description: addOn.description,
+          priceVnd: addOn.priceVnd,
+        },
+      });
+  }
+
   const adminEmail = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
   const adminPassword = process.env.SEED_ADMIN_PASSWORD;
   if (adminEmail || adminPassword) {

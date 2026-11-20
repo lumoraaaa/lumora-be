@@ -46,6 +46,7 @@ const bookingSelect = {
   packageId: true,
   packageNameSnapshot: true,
   priceSnapshotVnd: true,
+  basePriceSnapshotVnd: true,
   depositSnapshotVnd: true,
   durationSnapshotMinutes: true,
   deliveredPhotoSnapshotCount: true,
@@ -61,6 +62,15 @@ const bookingSelect = {
   startAt: true,
   endAt: true,
   holdExpiresAt: true,
+  addOns: {
+    select: {
+      id: true,
+      addOnId: true,
+      nameSnapshot: true,
+      priceSnapshotVnd: true,
+    },
+    orderBy: { createdAt: 'asc' as const },
+  },
   createdAt: true,
   history: {
     select: {
@@ -151,6 +161,9 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     const local = localTime(startAt);
     const location = dto.location.trim();
     const note = dto.note?.trim() || null;
+    const addOnIds = [...(dto.addOnIds ?? [])].sort();
+    if (new Set(addOnIds).size !== addOnIds.length)
+      throw new BadRequestException('Dịch vụ bổ sung bị trùng.');
     const idempotencyKey = dto.idempotencyKey.trim();
     const requestHash = createHash('sha256')
       .update(
@@ -159,6 +172,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
           startAt: startAt.toISOString(),
           location,
           note,
+          addOnIds,
         }),
       )
       .digest('hex');
@@ -215,6 +229,25 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         });
         if (!servicePackage)
           throw new NotFoundException('Không tìm thấy gói chụp công khai.');
+        const addOns = addOnIds.length
+          ? await tx.serviceAddOn.findMany({
+              where: {
+                id: { in: addOnIds },
+                packageId: servicePackage.id,
+                isActive: true,
+              },
+              orderBy: { id: 'asc' },
+            })
+          : [];
+        if (addOns.length !== addOnIds.length)
+          throw new BadRequestException(
+            'Dịch vụ bổ sung không còn áp dụng cho gói này.',
+          );
+        const totalPriceVnd =
+          servicePackage.priceVnd +
+          addOns.reduce((sum, addOn) => sum + addOn.priceVnd, 0);
+        if (totalPriceVnd > 2_000_000_000)
+          throw new BadRequestException('Tổng giá trị đơn vượt giới hạn.');
         const studio = await tx.studioSettings.findUnique({
           where: { id: 'lumora' },
         });
@@ -321,10 +354,18 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
               endAt,
               status: 'PENDING_DEPOSIT',
               packageNameSnapshot: servicePackage.name,
-              priceSnapshotVnd: servicePackage.priceVnd,
+              basePriceSnapshotVnd: servicePackage.priceVnd,
+              priceSnapshotVnd: totalPriceVnd,
               depositSnapshotVnd: Math.round(
-                (servicePackage.priceVnd * servicePackage.depositPercent) / 100,
+                (totalPriceVnd * servicePackage.depositPercent) / 100,
               ),
+              addOns: {
+                create: addOns.map((addOn) => ({
+                  addOnId: addOn.id,
+                  nameSnapshot: addOn.name,
+                  priceSnapshotVnd: addOn.priceVnd,
+                })),
+              },
               durationSnapshotMinutes: servicePackage.durationMinutes,
               deliveredPhotoSnapshotCount: servicePackage.deliveredPhotoCount,
               editedPhotoSnapshotCount: servicePackage.editedPhotoCount,
