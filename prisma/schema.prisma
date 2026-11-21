@@ -68,6 +68,14 @@ enum ShootStatus {
   CANCELLED
 }
 
+enum RescheduleRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  CANCELLED
+}
+
 enum ShootPhotoKind {
   PREVIEW
   FINAL
@@ -216,22 +224,23 @@ model PortfolioPhoto {
 }
 
 model StudioSettings {
-  id                   String   @id @default("lumora")
-  name                 String   @default("Lumora")
-  tagline              String?
-  introduction         String?
-  logoUrl              String?
-  bannerUrl            String?
-  address              String?
-  serviceAreas         String[] @default([])
-  contactEmail         String?
-  contactPhone         String?
-  openingHours         Json?
-  bookingBufferMinutes Int      @default(0)
-  depositPolicy        String?
-  reschedulePolicy     String?
-  cancellationPolicy   String?
-  updatedAt            DateTime @updatedAt
+  id                    String   @id @default("lumora")
+  name                  String   @default("Lumora")
+  tagline               String?
+  introduction          String?
+  logoUrl               String?
+  bannerUrl             String?
+  address               String?
+  serviceAreas          String[] @default([])
+  contactEmail          String?
+  contactPhone          String?
+  openingHours          Json?
+  bookingBufferMinutes  Int      @default(0)
+  rescheduleCutoffHours Int      @default(0)
+  depositPolicy         String?
+  reschedulePolicy      String?
+  cancellationPolicy    String?
+  updatedAt             DateTime @updatedAt
 }
 
 model ServiceCategory {
@@ -312,50 +321,69 @@ model PhotographerTimeBlock {
 }
 
 model ShootBooking {
-  id                           String               @id @default(uuid()) @db.Uuid
-  code                         String?              @unique
-  customerId                   String?              @db.Uuid
-  customer                     User?                @relation("CustomerBookings", fields: [customerId], references: [id], onDelete: Restrict)
-  idempotencyKey               String?
-  requestHash                  String?
-  photographerId               String               @db.Uuid
-  photographer                 PhotographerProfile  @relation(fields: [photographerId], references: [id], onDelete: Restrict)
-  packageId                    String?              @db.Uuid
-  package                      ServicePackage?      @relation(fields: [packageId], references: [id], onDelete: SetNull)
-  createdById                  String               @db.Uuid
-  createdBy                    User                 @relation("ShootCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  customerName                 String
-  customerEmail                String?
-  location                     String
-  note                         String?
-  packageNameSnapshot          String?
-  priceSnapshotVnd             Int?
-  basePriceSnapshotVnd         Int?
-  depositSnapshotVnd           Int?
-  durationSnapshotMinutes      Int?
-  deliveredPhotoSnapshotCount  Int?
-  editedPhotoSnapshotCount     Int?
-  depositPercentSnapshot       Int?
-  bookingBufferSnapshotMinutes Int?
-  depositPolicySnapshot        String?
-  reschedulePolicySnapshot     String?
-  cancellationPolicySnapshot   String?
-  holdExpiresAt                DateTime?
-  hold                         ResourceHold?
-  addOns                       BookingAddOn[]
-  startAt                      DateTime
-  endAt                        DateTime
-  status                       ShootStatus          @default(ASSIGNED)
-  photos                       ShootPhoto[]
-  history                      ShootStatusHistory[]
-  createdAt                    DateTime             @default(now())
-  updatedAt                    DateTime             @updatedAt
+  id                            String                     @id @default(uuid()) @db.Uuid
+  code                          String?                    @unique
+  customerId                    String?                    @db.Uuid
+  customer                      User?                      @relation("CustomerBookings", fields: [customerId], references: [id], onDelete: Restrict)
+  idempotencyKey                String?
+  requestHash                   String?
+  photographerId                String                     @db.Uuid
+  photographer                  PhotographerProfile        @relation(fields: [photographerId], references: [id], onDelete: Restrict)
+  packageId                     String?                    @db.Uuid
+  package                       ServicePackage?            @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  createdById                   String                     @db.Uuid
+  createdBy                     User                       @relation("ShootCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  customerName                  String
+  customerEmail                 String?
+  location                      String
+  note                          String?
+  packageNameSnapshot           String?
+  priceSnapshotVnd              Int?
+  basePriceSnapshotVnd          Int?
+  depositSnapshotVnd            Int?
+  durationSnapshotMinutes       Int?
+  deliveredPhotoSnapshotCount   Int?
+  editedPhotoSnapshotCount      Int?
+  depositPercentSnapshot        Int?
+  bookingBufferSnapshotMinutes  Int?
+  depositPolicySnapshot         String?
+  reschedulePolicySnapshot      String?
+  rescheduleCutoffHoursSnapshot Int?
+  cancellationPolicySnapshot    String?
+  holdExpiresAt                 DateTime?
+  hold                          ResourceHold?
+  addOns                        BookingAddOn[]
+  startAt                       DateTime
+  endAt                         DateTime
+  status                        ShootStatus                @default(ASSIGNED)
+  photos                        ShootPhoto[]
+  history                       ShootStatusHistory[]
+  rescheduleRequests            BookingRescheduleRequest[]
+  createdAt                     DateTime                   @default(now())
+  updatedAt                     DateTime                   @updatedAt
 
   @@unique([customerId, idempotencyKey])
   @@index([photographerId, startAt, endAt])
   @@index([status, startAt])
   @@index([status, holdExpiresAt])
   @@index([customerId, createdAt])
+}
+
+model BookingRescheduleRequest {
+  id               String                  @id @default(uuid()) @db.Uuid
+  bookingId        String                  @db.Uuid
+  booking          ShootBooking            @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  previousStatus   ShootStatus
+  requestedStartAt DateTime
+  requestedEndAt   DateTime
+  reason           String
+  status           RescheduleRequestStatus @default(PENDING)
+  decisionReason   String?
+  decidedById      String?                 @db.Uuid
+  decidedAt        DateTime?
+  createdAt        DateTime                @default(now())
+
+  @@index([bookingId, status, createdAt])
 }
 
 model BookingAddOn {

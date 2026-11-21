@@ -29,7 +29,11 @@ describe('Customer booking and hold (e2e)', () => {
   const day = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
   const weekday = new Date(`${day}T12:00:00Z`).getUTCDay();
   const startAt = new Date(`${day}T04:00:00+07:00`).toISOString();
-  let studioBefore: { openingHours: unknown } | null = null;
+  let studioBefore: {
+    openingHours: unknown;
+    bookingBufferMinutes: number;
+    rescheduleCutoffHours: number;
+  } | null = null;
   let categoryId = '';
   let packageId = '';
   let addOnId = '';
@@ -56,7 +60,11 @@ describe('Customer booking and hold (e2e)', () => {
 
     studioBefore = await prisma.studioSettings.findUnique({
       where: { id: 'lumora' },
-      select: { openingHours: true },
+      select: {
+        openingHours: true,
+        bookingBufferMinutes: true,
+        rescheduleCutoffHours: true,
+      },
     });
     const previous = studioBefore?.openingHours;
     const hours =
@@ -67,10 +75,14 @@ describe('Customer booking and hold (e2e)', () => {
       where: { id: 'lumora' },
       create: {
         id: 'lumora',
+        rescheduleCutoffHours: 0,
+        bookingBufferMinutes: 0,
         openingHours: { [WEEKDAYS[weekday]]: '04:00-07:00' },
       },
       update: {
         openingHours: { ...hours, [WEEKDAYS[weekday]]: '04:00-07:00' },
+        rescheduleCutoffHours: 0,
+        bookingBufferMinutes: 0,
       },
     });
     const category = await prisma.serviceCategory.create({
@@ -150,6 +162,8 @@ describe('Customer booking and hold (e2e)', () => {
             studioBefore.openingHours === null
               ? Prisma.DbNull
               : (studioBefore.openingHours as Prisma.InputJsonValue),
+          rescheduleCutoffHours: studioBefore.rescheduleCutoffHours,
+          bookingBufferMinutes: studioBefore.bookingBufferMinutes,
         },
       });
     } else {
@@ -317,5 +331,201 @@ describe('Customer booking and hold (e2e)', () => {
       where: { bookingId: winner?.body.id as string },
     });
     expect(released.releasedAt).not.toBeNull();
+  });
+
+  it('keeps the old slot during review, rejects conflicts, restores previous status and expires pending requests', async () => {
+    const server = app.getHttpServer();
+    const a = request.agent(server);
+    const b = request.agent(server);
+    const admin = request.agent(server);
+    for (const [agent, name] of [
+      [a, 'a'],
+      [b, 'b'],
+      [admin, 'admin'],
+    ] as const)
+      await agent
+        .post('/api/v1/auth/login')
+        .send({ email: email(name), password })
+        .expect(200);
+    const first = await a
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt,
+        location: 'Studio',
+        idempotencyKey: `test-${suffix}-reschedule`,
+      })
+      .expect(201);
+    expect(first.body.rescheduleCutoffHoursSnapshot).toBe(0);
+    await prisma.studioSettings.update({
+      where: { id: 'lumora' },
+      data: { rescheduleCutoffHours: 720 },
+    });
+    const newStartAt = new Date(`${day}T05:00:00+07:00`).toISOString();
+    await b
+      .post(`/api/v1/bookings/${first.body.id}/reschedule`)
+      .send({ requestedStartAt: newStartAt, reason: 'Không tiện giờ cũ' })
+      .expect(404);
+    const requested = await a
+      .post(`/api/v1/bookings/${first.body.id}/reschedule`)
+      .send({ requestedStartAt: newStartAt, reason: 'Không tiện giờ cũ' })
+      .expect(201);
+    await prisma.studioSettings.update({
+      where: { id: 'lumora' },
+      data: { rescheduleCutoffHours: 0 },
+    });
+    expect(requested.body.status).toBe('RESCHEDULE_REQUESTED');
+    expect(requested.body.startAt).toBe(startAt);
+    expect(requested.body.rescheduleRequests[0].previousStatus).toBe(
+      'PENDING_DEPOSIT',
+    );
+    await a
+      .post(`/api/v1/bookings/${first.body.id}/reschedule`)
+      .send({ requestedStartAt: newStartAt, reason: 'Gửi lại' })
+      .expect(400);
+    await b
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt,
+        location: 'Studio',
+        idempotencyKey: `test-${suffix}-old-slot`,
+      })
+      .expect(409);
+    const rejected = await admin
+      .patch(`/api/v1/admin/bookings/${first.body.id}/reschedule`)
+      .send({ decision: 'REJECTED', reason: 'Chưa sắp xếp được nhân sự' })
+      .expect(200);
+    expect(rejected.body.status).toBe('PENDING_DEPOSIT');
+    expect(rejected.body.rescheduleRequests[0].status).toBe('REJECTED');
+    expect(rejected.body.history.at(-1).fromStatus).toBe(
+      'RESCHEDULE_REQUESTED',
+    );
+
+    const secondRequest = await a
+      .post(`/api/v1/bookings/${first.body.id}/reschedule`)
+      .send({ requestedStartAt: newStartAt, reason: 'Nhờ đổi sang buổi sau' })
+      .expect(201);
+    expect(secondRequest.body.rescheduleRequests[0].status).toBe('PENDING');
+    const competing = await b
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt: newStartAt,
+        location: 'Studio',
+        idempotencyKey: `test-${suffix}-new-slot`,
+      })
+      .expect(201);
+    await admin
+      .patch(`/api/v1/admin/bookings/${first.body.id}/reschedule`)
+      .send({ decision: 'APPROVED', reason: 'Đồng ý đổi lịch' })
+      .expect(409);
+    expect(
+      (await a.get(`/api/v1/bookings/${first.body.id}`).expect(200)).body
+        .status,
+    ).toBe('RESCHEDULE_REQUESTED');
+    await b
+      .post(`/api/v1/bookings/${competing.body.id}/cancel`)
+      .send({ reason: 'Nhường lịch' })
+      .expect(201);
+    const approved = await admin
+      .patch(`/api/v1/admin/bookings/${first.body.id}/reschedule`)
+      .send({ decision: 'APPROVED', reason: 'Đồng ý đổi lịch' })
+      .expect(200);
+    expect(approved.body.status).toBe('PENDING_DEPOSIT');
+    expect(approved.body.startAt).toBe(newStartAt);
+    expect(approved.body.rescheduleRequests[0].status).toBe('APPROVED');
+    const hold = await prisma.resourceHold.findUniqueOrThrow({
+      where: { bookingId: first.body.id },
+    });
+    expect(hold.startAt.toISOString()).toBe(newStartAt);
+
+    const expiring = await b
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt,
+        location: 'Studio',
+        idempotencyKey: `test-${suffix}-expiring`,
+      })
+      .expect(201);
+    const lateStartAt = new Date(`${day}T06:00:00+07:00`).toISOString();
+    await b
+      .post(`/api/v1/bookings/${expiring.body.id}/reschedule`)
+      .send({ requestedStartAt: lateStartAt, reason: 'Đề xuất giờ muộn' })
+      .expect(201);
+    await prisma.shootBooking.update({
+      where: { id: expiring.body.id },
+      data: { holdExpiresAt: new Date(Date.now() - 1000) },
+    });
+    await prisma.resourceHold.update({
+      where: { bookingId: expiring.body.id },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    const slotsAfterHoldExpiry = await request(server)
+      .get('/api/v1/availability')
+      .query({ packageId, date: day })
+      .expect(200);
+    expect(
+      slotsAfterHoldExpiry.body.slots.some(
+        (slot: { startAt: string }) => slot.startAt === startAt,
+      ),
+    ).toBe(true);
+    const expired = await b
+      .get(`/api/v1/bookings/${expiring.body.id}`)
+      .expect(200);
+    expect(expired.body.status).toBe('EXPIRED');
+    expect(expired.body.rescheduleRequests[0].status).toBe('EXPIRED');
+    await prisma.studioSettings.update({
+      where: { id: 'lumora' },
+      data: { rescheduleCutoffHours: 720 },
+    });
+    const restricted = await b
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt,
+        location: 'Studio',
+        idempotencyKey: `test-${suffix}-restricted`,
+      })
+      .expect(201);
+    await b
+      .post(`/api/v1/bookings/${restricted.body.id}/reschedule`)
+      .send({ requestedStartAt: lateStartAt, reason: 'Quá gần giờ chụp' })
+      .expect(400);
+    await b
+      .post(`/api/v1/bookings/${restricted.body.id}/cancel`)
+      .send({ reason: 'Đổi kế hoạch' })
+      .expect(201);
+    await prisma.studioSettings.update({
+      where: { id: 'lumora' },
+      data: { rescheduleCutoffHours: 0 },
+    });
+    const cancelDuringReview = await b
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt,
+        location: 'Studio',
+        idempotencyKey: `test-${suffix}-review-cancel`,
+      })
+      .expect(201);
+    await b
+      .post(`/api/v1/bookings/${cancelDuringReview.body.id}/reschedule`)
+      .send({ requestedStartAt: lateStartAt, reason: 'Đổi sang cuối buổi' })
+      .expect(201);
+    const cancelledReview = await b
+      .post(`/api/v1/bookings/${cancelDuringReview.body.id}/cancel`)
+      .send({ reason: 'Không chụp nữa' })
+      .expect(201);
+    expect(cancelledReview.body.status).toBe('CANCELLED');
+    expect(cancelledReview.body.rescheduleRequests[0].status).toBe('CANCELLED');
+    expect(
+      (
+        await prisma.resourceHold.findUniqueOrThrow({
+          where: { bookingId: cancelDuringReview.body.id },
+        })
+      ).releasedAt,
+    ).not.toBeNull();
   });
 });

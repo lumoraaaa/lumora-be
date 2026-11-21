@@ -16,6 +16,7 @@ export class StudioService {
         name: 'Lumora',
         serviceAreas: [],
         bookingBufferMinutes: 0,
+        rescheduleCutoffHours: 0,
       }
     );
   }

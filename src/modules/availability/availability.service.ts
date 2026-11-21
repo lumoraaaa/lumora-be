@@ -17,6 +17,8 @@ const WEEKDAYS = [
 ] as const;
 const RESERVED_STATUSES = [
   'ASSIGNED',
+  'DEPOSIT_PAID',
+  'CONFIRMED',
   'IN_PROGRESS',
   'SHOT',
   'EDITING',
@@ -167,7 +169,31 @@ export class AvailabilityService {
           },
           shoots: {
             where: {
-              status: { in: [...RESERVED_STATUSES] },
+              OR: [
+                { status: { in: [...RESERVED_STATUSES] } },
+                {
+                  status: 'RESCHEDULE_REQUESTED',
+                  OR: [
+                    {
+                      holdExpiresAt: { gt: now },
+                      rescheduleRequests: {
+                        some: {
+                          status: 'PENDING',
+                          previousStatus: 'PENDING_DEPOSIT',
+                        },
+                      },
+                    },
+                    {
+                      rescheduleRequests: {
+                        some: {
+                          status: 'PENDING',
+                          previousStatus: { in: ['DEPOSIT_PAID', 'CONFIRMED'] },
+                        },
+                      },
+                    },
+                  ],
+                },
+              ],
               startAt: { lt: new Date(dayEndUtc.getTime() + maximumBuffer) },
               endAt: { gt: new Date(dayStartUtc.getTime() - maximumBuffer) },
             },

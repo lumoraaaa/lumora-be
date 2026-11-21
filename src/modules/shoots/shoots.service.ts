@@ -28,6 +28,7 @@ const bookingInclude = {
     orderBy: { createdAt: 'asc' as const },
   },
   history: { orderBy: { createdAt: 'asc' as const } },
+  rescheduleRequests: { orderBy: { createdAt: 'desc' as const } },
 } as const;
 const activeStatuses: ShootStatus[] = [
   'ASSIGNED',
@@ -36,6 +37,11 @@ const activeStatuses: ShootStatus[] = [
   'SHOT',
   'EDITING',
   'DELIVERED',
+];
+const occupiedStatuses: ShootStatus[] = [
+  ...activeStatuses,
+  'DEPOSIT_PAID',
+  'RESCHEDULE_REQUESTED',
 ];
 
 function range(startAt: string, endAt: string, maxHours = 12) {
@@ -169,7 +175,7 @@ export class ShootsService {
         where: {
           photographerId: profile.id,
           startAt: { gte: new Date() },
-          status: { in: activeStatuses },
+          status: { in: occupiedStatuses },
         },
       });
       if (future.some((item) => !fitsWeekly(item.startAt, item.endAt, slots)))
@@ -211,7 +217,7 @@ export class ShootsService {
       const booking = await tx.shootBooking.findFirst({
         where: {
           photographerId: profile.id,
-          status: { in: activeStatuses },
+          status: { in: occupiedStatuses },
           startAt: { lt: end },
           endAt: { gt: start },
         },
@@ -376,7 +382,7 @@ export class ShootsService {
       const booking = await tx.shootBooking.findFirst({
         where: {
           photographerId: profile.id,
-          status: { in: activeStatuses },
+          status: { in: occupiedStatuses },
           startAt: { lt: new Date(end.getTime() + bufferMs) },
           endAt: { gt: new Date(start.getTime() - bufferMs) },
         },
@@ -460,10 +466,21 @@ export class ShootsService {
         data: { status: next },
         include: bookingInclude,
       });
-      if (next === 'CANCELLED' && item.status === 'PENDING_DEPOSIT') {
+      if (next === 'CANCELLED') {
         await tx.resourceHold.updateMany({
           where: { bookingId: id, releasedAt: null },
           data: { releasedAt: new Date() },
+        });
+      }
+      if (next === 'CANCELLED' && item.status === 'RESCHEDULE_REQUESTED') {
+        await tx.bookingRescheduleRequest.updateMany({
+          where: { bookingId: id, status: 'PENDING' },
+          data: {
+            status: 'CANCELLED',
+            decisionReason: 'Quản trị viên hủy đơn.',
+            decidedById: user.id,
+            decidedAt: new Date(),
+          },
         });
       }
       await tx.shootStatusHistory.create({

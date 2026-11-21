@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -15,6 +16,8 @@ import {
   CancelBookingDto,
   CreateBookingDto,
   CustomerBookingQueryDto,
+  DecideRescheduleDto,
+  RequestRescheduleDto,
 } from './bookings.dto.js';
 
 @ApiTags('customer-bookings')
@@ -43,6 +46,31 @@ export class CustomerBookingsController {
     @Body() dto: CancelBookingDto,
   ) {
     return this.bookings.cancel(user, id, dto.reason);
+  }
+
+  @Post(':id/reschedule')
+  requestReschedule(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RequestRescheduleDto,
+  ) {
+    return this.bookings.requestReschedule(user, id, dto);
+  }
+}
+
+@ApiTags('admin-booking-reschedule')
+@Roles('ADMIN')
+@Controller('admin/bookings')
+export class AdminBookingRescheduleController {
+  constructor(private readonly bookings: BookingsService) {}
+
+  @Patch(':id/reschedule')
+  decide(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: DecideRescheduleDto,
+  ) {
+    return this.bookings.decideReschedule(user, id, dto);
   }
 }
 

@@ -58,6 +58,11 @@ export class UpdateStudioDto {
   @Max(180)
   bookingBufferMinutes?: number;
   @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(720)
+  rescheduleCutoffHours?: number;
+  @IsOptional()
   @IsString()
   @MaxLength(3000)
   depositPolicy?: string;

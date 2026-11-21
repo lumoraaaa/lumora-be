@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsIn,
   IsInt,
   IsISO8601,
   IsOptional,
@@ -58,6 +59,27 @@ export class CustomerBookingQueryDto {
 }
 
 export class CancelBookingDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class RequestRescheduleDto {
+  @IsISO8601()
+  requestedStartAt!: string;
+
+  @IsString()
+  @MinLength(2)
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class DecideRescheduleDto {
+  @IsString()
+  @IsIn(['APPROVED', 'REJECTED'])
+  decision!: 'APPROVED' | 'REJECTED';
+
   @IsString()
   @MinLength(2)
   @MaxLength(500)
