@@ -3,16 +3,23 @@ import {
   Controller,
   Get,
   Headers,
+  HttpCode,
   Logger,
   Param,
   ParseUUIDPipe,
   Post,
   Query,
+  Req,
+  type RawBodyRequest,
 } from '@nestjs/common';
+import type { Request } from 'express';
 import { ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Public, Roles } from '../auth/auth.decorators.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import {
+  AdminBankTransactionQueryDto,
+  AdminRefundQueryDto,
+  CompleteRefundDto,
   AdminPaymentQueryDto,
   RecordFinalPaymentDto,
   RecordRefundDto,
@@ -21,6 +28,7 @@ import {
 } from './payments.dto.js';
 import { PaymentsService } from './payments.service.js';
 import { verifySandboxWebhook } from './sandbox-provider.js';
+import { VIETQR_BANKS, verifySepayWebhook } from './sepay-provider.js';
 
 @ApiTags('customer-payments')
 @Roles('CUSTOMER')
@@ -54,6 +62,25 @@ export class AdminPaymentsController {
   @Get()
   list(@Query() query: AdminPaymentQueryDto) {
     return this.payments.adminList(query);
+  }
+
+  @Get('refunds')
+  refunds(@Query() query: AdminRefundQueryDto) {
+    return this.payments.adminRefunds(query);
+  }
+
+  @Post('refunds/:refundId/complete')
+  completeRefund(
+    @CurrentUser() user: AuthUser,
+    @Param('refundId', ParseUUIDPipe) refundId: string,
+    @Body() dto: CompleteRefundDto,
+  ) {
+    return this.payments.completeRefund(user, refundId, dto);
+  }
+
+  @Get('bank-transactions')
+  bankTransactions(@Query() query: AdminBankTransactionQueryDto) {
+    return this.payments.adminBankTransactions(query);
   }
 
   @Get(':id')
@@ -124,6 +151,53 @@ export class SandboxWebhookController {
       );
       throw error;
     }
-    return this.payments.applyProviderEvent(dto);
+    return this.payments.applyProviderEvent(dto, 'SANDBOX');
+  }
+}
+
+@ApiTags('payment-banks')
+@Public()
+@Controller('payments/banks')
+export class PaymentBanksController {
+  @Get()
+  list() {
+    return VIETQR_BANKS;
+  }
+}
+
+/**
+ * Configure in my.sepay.vn → Webhooks: URL `<API>/api/v1/payment-webhooks/sepay`,
+ * JSON body, authentication HMAC-SHA256 (recommended) or API Key.
+ * SePay treats any response other than HTTP 200/201 with `success: true` as a
+ * failure and retries.
+ */
+@ApiTags('payment-webhooks')
+@Public()
+@Controller('payment-webhooks/sepay')
+export class SepayWebhookController {
+  private readonly logger = new Logger(SepayWebhookController.name);
+  constructor(private readonly payments: PaymentsService) {}
+
+  @Post()
+  @HttpCode(200)
+  receive(
+    @Req() request: RawBodyRequest<Request>,
+    @Body() body: Record<string, unknown>,
+    @Headers('x-sepay-signature') signature?: string,
+    @Headers('x-sepay-timestamp') timestamp?: string,
+    @Headers('authorization') authorization?: string,
+  ) {
+    try {
+      verifySepayWebhook({
+        rawBody: request.rawBody,
+        signature,
+        timestamp,
+        authorization,
+      });
+    } catch (error) {
+      this.logger.warn('Rejected SePay webhook: invalid authentication.');
+      throw error;
+    }
+    return this.payments.handleSepayWebhook(body);
   }
 }

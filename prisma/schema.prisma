@@ -85,6 +85,25 @@ enum PaymentMethod {
   SANDBOX
   CASH
   BANK_TRANSFER
+  SEPAY
+}
+
+enum RefundStatus {
+  PENDING
+  COMPLETED
+}
+
+enum CancellationInitiator {
+  CUSTOMER
+  STUDIO
+}
+
+enum BankTransactionOutcome {
+  MATCHED_PAYMENT
+  MATCHED_REFUND
+  NEEDS_REVIEW
+  UNMATCHED
+  IGNORED
 }
 
 enum PaymentStatus {
@@ -271,6 +290,7 @@ model StudioSettings {
   depositPolicy         String?
   reschedulePolicy      String?
   cancellationPolicy    String?
+  cancellationTiers     Json?
   updatedAt             DateTime @updatedAt
 }
 
@@ -381,6 +401,13 @@ model ShootBooking {
   reschedulePolicySnapshot      String?
   rescheduleCutoffHoursSnapshot Int?
   cancellationPolicySnapshot    String?
+  cancellationTiersSnapshot     Json?
+  cancelledAt                   DateTime?
+  cancelledBy                   CancellationInitiator?
+  cancellationReason            String?
+  cancellationRefundPercent     Int?
+  cancellationFeeVnd            Int?
+  cancellationRefundVnd         Int?
   holdExpiresAt                 DateTime?
   hold                          ResourceHold?
   addOns                        BookingAddOn[]
@@ -411,11 +438,13 @@ model Payment {
   amountVnd         Int
   receivedVnd       Int                  @default(0)
   evidenceReference String?
+  providerReference String?              @unique
   recordedById      String?              @db.Uuid
   recordedBy        User?                @relation("PaymentRecorder", fields: [recordedById], references: [id], onDelete: Restrict)
   checkoutExpiresAt DateTime?
   transactions      PaymentTransaction[]
   refunds           Refund[]
+  bankTransactions  BankTransaction[]
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
 
@@ -438,19 +467,56 @@ model PaymentTransaction {
 }
 
 model Refund {
-  id                String        @id @default(uuid()) @db.Uuid
-  paymentId         String        @db.Uuid
-  payment           Payment       @relation(fields: [paymentId], references: [id], onDelete: Restrict)
-  amountVnd         Int
-  method            PaymentMethod
-  evidenceReference String
-  reason            String
-  recordedById      String        @db.Uuid
-  recordedBy        User          @relation("RefundRecorder", fields: [recordedById], references: [id], onDelete: Restrict)
-  createdAt         DateTime      @default(now())
+  id                     String            @id @default(uuid()) @db.Uuid
+  paymentId              String            @db.Uuid
+  payment                Payment           @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  status                 RefundStatus      @default(COMPLETED)
+  amountVnd              Int
+  method                 PaymentMethod
+  evidenceReference      String?
+  reason                 String
+  transferCode           String?           @unique
+  recipientBankCode      String?
+  recipientAccountNumber String?
+  recipientAccountName   String?
+  recordedById           String?           @db.Uuid
+  recordedBy             User?             @relation("RefundRecorder", fields: [recordedById], references: [id], onDelete: Restrict)
+  completedAt            DateTime?
+  bankTransactions       BankTransaction[]
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
 
   @@index([paymentId, createdAt])
+  @@index([status, createdAt])
   @@unique([method, evidenceReference])
+}
+
+model BankTransaction {
+  id              String                 @id @default(uuid()) @db.Uuid
+  provider        String                 @default("SEPAY")
+  providerTxnId   String
+  gateway         String?
+  accountNumber   String?
+  subAccount      String?
+  transactionDate String?
+  transferType    String
+  amountVnd       BigInt
+  code            String?
+  content         String
+  referenceCode   String?
+  payload         Json
+  outcome         BankTransactionOutcome
+  note            String?
+  paymentId       String?                @db.Uuid
+  payment         Payment?               @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  refundId        String?                @db.Uuid
+  refund          Refund?                @relation(fields: [refundId], references: [id], onDelete: Restrict)
+  createdAt       DateTime               @default(now())
+
+  @@unique([provider, providerTxnId])
+  @@index([outcome, createdAt])
+  @@index([paymentId])
+  @@index([refundId])
 }
 
 model BookingRescheduleRequest {

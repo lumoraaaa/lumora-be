@@ -3,13 +3,23 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
-import type { Prisma, PaymentStatus } from '../../generated/prisma/client.js';
+import type {
+  BankTransactionOutcome,
+  PaymentMethod,
+  Prisma,
+  PaymentStatus,
+} from '../../generated/prisma/client.js';
+import { env } from '../../config/env.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { BookingsService } from '../bookings/bookings.service.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type {
+  AdminBankTransactionQueryDto,
+  AdminRefundQueryDto,
+  CompleteRefundDto,
   AdminPaymentQueryDto,
   RecordFinalPaymentDto,
   RecordRefundDto,
@@ -20,6 +30,32 @@ import {
   sandboxCheckout,
   verifySandboxToken,
 } from './sandbox-provider.js';
+import {
+  extractPaymentCode,
+  extractRefundCode,
+  newPaymentCode,
+  refundTransferInstructions,
+  sepayPayloadSchema,
+  sepayTransferInstructions,
+} from './sepay-provider.js';
+
+const MAX_INT_VND = 2_000_000_000;
+const refundPublicSelect = {
+  id: true,
+  status: true,
+  amountVnd: true,
+  method: true,
+  evidenceReference: true,
+  reason: true,
+  transferCode: true,
+  recipientBankCode: true,
+  recipientAccountNumber: true,
+  recipientAccountName: true,
+  completedAt: true,
+  createdAt: true,
+} as const;
+
+export type ProviderEvent = SandboxWebhookDto;
 
 const paymentInclude = {
   booking: {
@@ -33,6 +69,10 @@ const paymentInclude = {
   },
   transactions: { orderBy: { createdAt: 'asc' as const } },
   refunds: { orderBy: { createdAt: 'asc' as const } },
+  bankTransactions: {
+    orderBy: { createdAt: 'asc' as const },
+    omit: { payload: true },
+  },
 } as const;
 const servicePaymentStatuses: PaymentStatus[] = [
   'SUCCEEDED',
@@ -42,6 +82,7 @@ const servicePaymentStatuses: PaymentStatus[] = [
 
 @Injectable()
 export class PaymentsService {
+  private readonly logger = new Logger(PaymentsService.name);
   constructor(
     private readonly prisma: PrismaService,
     private readonly bookings: BookingsService,
@@ -52,6 +93,11 @@ export class PaymentsService {
     bookingId: string,
     total: number,
   ) {
+    const booking = await tx.shootBooking.findUnique({
+      where: { id: bookingId },
+      select: { status: true },
+    });
+    if (!booking || ['CANCELLED', 'EXPIRED'].includes(booking.status)) return 0;
     const payments = await tx.payment.findMany({
       where: { bookingId, status: { in: servicePaymentStatuses } },
       select: { receivedVnd: true, refunds: { select: { amountVnd: true } } },
@@ -69,8 +115,27 @@ export class PaymentsService {
     return Math.max(0, total - paid + refunded);
   }
 
+  private checkoutView<
+    T extends {
+      id: string;
+      method: PaymentMethod;
+      amountVnd: number;
+      providerReference: string | null;
+    },
+  >(payment: T) {
+    if (payment.method === 'SEPAY')
+      return {
+        ...payment,
+        provider: 'SEPAY' as const,
+        transfer: sepayTransferInstructions(payment),
+      };
+    return { ...payment, provider: 'SANDBOX' as const };
+  }
+
   async createDeposit(user: AuthUser, bookingId: string) {
-    assertSandboxEnabled();
+    const method: PaymentMethod =
+      env.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX';
+    if (method === 'SANDBOX') assertSandboxEnabled();
     await this.bookings.expireDue();
     const payment = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "ShootBooking" WHERE id = ${bookingId}::uuid FOR UPDATE`;
@@ -91,7 +156,7 @@ export class PaymentsService {
       if (!booking.depositSnapshotVnd || booking.depositSnapshotVnd <= 0)
         throw new BadRequestException('Đơn không có tiền cọc hợp lệ.');
       const existing = await tx.payment.findFirst({
-        where: { bookingId, kind: 'DEPOSIT', status: 'PENDING' },
+        where: { bookingId, kind: 'DEPOSIT', status: 'PENDING', method },
         orderBy: { createdAt: 'desc' },
       });
       if (existing) return existing;
@@ -99,13 +164,19 @@ export class PaymentsService {
         data: {
           bookingId,
           kind: 'DEPOSIT',
-          method: 'SANDBOX',
+          method,
           amountVnd: booking.depositSnapshotVnd,
           checkoutExpiresAt: booking.holdExpiresAt,
+          providerReference: method === 'SEPAY' ? newPaymentCode() : null,
         },
       });
     });
-    return { ...payment, ...(await sandboxCheckout(payment.id)) };
+    if (payment.method === 'SANDBOX')
+      return {
+        ...this.checkoutView(payment),
+        ...(await sandboxCheckout(payment.id)),
+      };
+    return this.checkoutView(payment);
   }
 
   async customerList(user: AuthUser, bookingId: string) {
@@ -126,17 +197,12 @@ export class PaymentsService {
         amountVnd: true,
         receivedVnd: true,
         evidenceReference: true,
+        providerReference: true,
         checkoutExpiresAt: true,
         createdAt: true,
         refunds: {
-          select: {
-            id: true,
-            amountVnd: true,
-            method: true,
-            evidenceReference: true,
-            reason: true,
-            createdAt: true,
-          },
+          select: refundPublicSelect,
+          orderBy: { createdAt: 'asc' },
         },
       },
       orderBy: { createdAt: 'desc' },
@@ -144,7 +210,15 @@ export class PaymentsService {
     const remainingVnd = await this.prisma.$transaction((tx) =>
       this.remaining(tx, bookingId, booking.priceSnapshotVnd ?? 0),
     );
-    return { payments, remainingVnd };
+    return {
+      provider: env.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX',
+      payments: payments.map((payment) =>
+        payment.method === 'SEPAY' && payment.status === 'PENDING'
+          ? this.checkoutView(payment)
+          : payment,
+      ),
+      remainingVnd,
+    };
   }
 
   async sandboxDetails(paymentId: string, token: string) {
@@ -177,22 +251,40 @@ export class PaymentsService {
       throw new NotFoundException('Không tìm thấy yêu cầu thanh toán.');
     if (payment.status !== 'PENDING')
       return { duplicate: true, paymentStatus: payment.status };
-    return this.applyProviderEvent({
-      eventId: `sandbox-${randomUUID()}`,
-      paymentId,
-      amountVnd: payment.amountVnd,
-      result: 'SUCCEEDED',
-    });
+    return this.applyProviderEvent(
+      {
+        eventId: `sandbox-${randomUUID()}`,
+        paymentId,
+        amountVnd: payment.amountVnd,
+        result: 'SUCCEEDED',
+      },
+      'SANDBOX',
+    );
   }
 
-  async applyProviderEvent(event: SandboxWebhookDto) {
-    const preliminary = await this.prisma.payment.findUnique({
-      where: { id: event.paymentId },
-      select: { bookingId: true },
-    });
-    if (!preliminary)
-      throw new NotFoundException('Không tìm thấy khoản thanh toán.');
-    return this.prisma.$transaction(async (tx) => {
+  async applyProviderEvent(event: ProviderEvent, method: PaymentMethod) {
+    const result = await this.prisma.$transaction((tx) =>
+      this.applyProviderEventTx(tx, event, method),
+    );
+    return { duplicate: result.duplicate, paymentStatus: result.paymentStatus };
+  }
+
+  /**
+   * Applies one verified provider event inside the caller's transaction.
+   * Locks booking then payment (same order as every other writer).
+   */
+  private async applyProviderEventTx(
+    tx: Prisma.TransactionClient,
+    event: ProviderEvent,
+    method: PaymentMethod,
+  ) {
+    {
+      const preliminary = await tx.payment.findUnique({
+        where: { id: event.paymentId },
+        select: { bookingId: true },
+      });
+      if (!preliminary)
+        throw new NotFoundException('Không tìm thấy khoản thanh toán.');
       await tx.$queryRaw`SELECT id FROM "ShootBooking" WHERE id = ${preliminary.bookingId}::uuid FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${event.paymentId}::uuid FOR UPDATE`;
       const duplicate = await tx.paymentTransaction.findUnique({
@@ -210,12 +302,17 @@ export class PaymentsService {
         const current = await tx.payment.findUniqueOrThrow({
           where: { id: event.paymentId },
         });
-        return { duplicate: true, paymentStatus: current.status };
+        return {
+          duplicate: true,
+          paymentStatus: current.status,
+          outcome: duplicate.outcome,
+          reason: duplicate.reason,
+        };
       }
       const payment = await tx.payment.findUniqueOrThrow({
         where: { id: event.paymentId },
       });
-      if (payment.method !== 'SANDBOX' || payment.kind !== 'DEPOSIT')
+      if (payment.method !== method || payment.kind !== 'DEPOSIT')
         throw new BadRequestException(
           'Loại khoản thanh toán không hỗ trợ callback này.',
         );
@@ -352,8 +449,13 @@ export class PaymentsService {
       const latest = await tx.payment.findUniqueOrThrow({
         where: { id: payment.id },
       });
-      return { duplicate: false, paymentStatus: latest.status };
-    });
+      return {
+        duplicate: false,
+        paymentStatus: latest.status,
+        outcome,
+        reason,
+      };
+    }
   }
 
   async adminList(query: AdminPaymentQueryDto) {
@@ -404,7 +506,21 @@ export class PaymentsService {
         payment.booking.priceSnapshotVnd ?? 0,
       ),
     );
-    return { ...payment, remainingVnd };
+    return {
+      ...payment,
+      refunds: payment.refunds.map((refund) => ({
+        ...refund,
+        transfer:
+          refund.status === 'PENDING'
+            ? refundTransferInstructions(refund)
+            : null,
+      })),
+      bankTransactions: payment.bankTransactions.map((row) => ({
+        ...row,
+        amountVnd: Number(row.amountVnd),
+      })),
+      remainingVnd,
+    };
   }
 
   async recordFinal(
@@ -498,9 +614,13 @@ export class PaymentsService {
             'Chỉ hoàn tiền cho đơn đã hủy/hết hạn hoặc thanh toán đến muộn.',
           );
         if (
-          !['SUCCEEDED', 'LATE_PAID', 'NEEDS_REVIEW', 'REFUNDED'].includes(
-            payment.status,
-          )
+          ![
+            'SUCCEEDED',
+            'LATE_PAID',
+            'NEEDS_REVIEW',
+            'REFUND_PENDING',
+            'REFUNDED',
+          ].includes(payment.status)
         )
           throw new BadRequestException(
             'Khoản này chưa được ghi nhận tiền để hoàn.',
@@ -519,23 +639,309 @@ export class PaymentsService {
         const refund = await tx.refund.create({
           data: {
             paymentId,
+            status: 'COMPLETED',
             amountVnd: dto.amountVnd,
             method: dto.method,
             evidenceReference,
             reason,
             recordedById: user.id,
+            completedAt: new Date(),
           },
         });
-        if (refunded + dto.amountVnd === received)
-          await tx.payment.update({
-            where: { id: paymentId },
-            data: { status: 'REFUNDED' },
-          });
+        await this.settleRefundStatus(tx, paymentId);
         return refund;
       });
     } catch (error) {
       if ((error as { code?: string }).code === 'P2002')
         throw new ConflictException('Chứng từ hoàn tiền đã được ghi nhận.');
+      throw error;
+    }
+  }
+
+  /** Keeps Payment.status consistent with its refunds. */
+  private async settleRefundStatus(
+    tx: Prisma.TransactionClient,
+    paymentId: string,
+  ) {
+    const payment = await tx.payment.findUniqueOrThrow({
+      where: { id: paymentId },
+      include: { refunds: { select: { status: true, amountVnd: true } } },
+    });
+    const completed = payment.refunds
+      .filter((refund) => refund.status === 'COMPLETED')
+      .reduce((sum, refund) => sum + refund.amountVnd, 0);
+    const pending = payment.refunds.some(
+      (refund) => refund.status === 'PENDING',
+    );
+    let status: PaymentStatus = payment.status;
+    if (payment.receivedVnd > 0 && completed >= payment.receivedVnd)
+      status = 'REFUNDED';
+    else if (pending && ['SUCCEEDED', 'REFUNDED'].includes(payment.status))
+      status = 'REFUND_PENDING';
+    else if (!pending && payment.status === 'REFUND_PENDING')
+      status = 'SUCCEEDED';
+    if (status !== payment.status)
+      await tx.payment.update({ where: { id: paymentId }, data: { status } });
+    return status;
+  }
+
+  private async lockRefund(tx: Prisma.TransactionClient, refundId: string) {
+    const preliminary = await tx.refund.findUnique({
+      where: { id: refundId },
+      select: { paymentId: true, payment: { select: { bookingId: true } } },
+    });
+    if (!preliminary)
+      throw new NotFoundException('Không tìm thấy khoản hoàn tiền.');
+    await tx.$queryRaw`SELECT id FROM "ShootBooking" WHERE id = ${preliminary.payment.bookingId}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${preliminary.paymentId}::uuid FOR UPDATE`;
+    return tx.refund.findUniqueOrThrow({ where: { id: refundId } });
+  }
+
+  private async completeRefundTx(
+    tx: Prisma.TransactionClient,
+    refundId: string,
+    data: {
+      method: PaymentMethod;
+      evidenceReference: string;
+      completedById?: string;
+    },
+  ) {
+    const refund = await this.lockRefund(tx, refundId);
+    if (refund.status !== 'PENDING')
+      throw new BadRequestException('Khoản hoàn tiền đã được hoàn tất.');
+    const updated = await tx.refund.update({
+      where: { id: refundId },
+      data: {
+        status: 'COMPLETED',
+        method: data.method,
+        evidenceReference: data.evidenceReference,
+        completedAt: new Date(),
+        ...(data.completedById && !refund.recordedById
+          ? { recordedById: data.completedById }
+          : {}),
+      },
+    });
+    await this.settleRefundStatus(tx, refund.paymentId);
+    return updated;
+  }
+
+  /** Admin confirms a refund paid outside SePay (e.g. another bank account). */
+  async completeRefund(
+    user: AuthUser,
+    refundId: string,
+    dto: CompleteRefundDto,
+  ) {
+    const evidenceReference = dto.evidenceReference.trim();
+    if (evidenceReference.length < 2)
+      throw new BadRequestException('Cần mã chứng từ chuyển khoản.');
+    try {
+      return await this.prisma.$transaction((tx) =>
+        this.completeRefundTx(tx, refundId, {
+          method: dto.method,
+          evidenceReference,
+          completedById: user.id,
+        }),
+      );
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2002')
+        throw new ConflictException('Chứng từ hoàn tiền đã được ghi nhận.');
+      throw error;
+    }
+  }
+
+  async adminRefunds(query: AdminRefundQueryDto) {
+    const where: Prisma.RefundWhereInput = query.status
+      ? { status: query.status }
+      : {};
+    const [rows, total] = await this.prisma.$transaction([
+      this.prisma.refund.findMany({
+        where,
+        include: {
+          payment: {
+            select: {
+              id: true,
+              kind: true,
+              booking: {
+                select: { id: true, code: true, customerName: true },
+              },
+            },
+          },
+        },
+        orderBy: { createdAt: query.status === 'PENDING' ? 'asc' : 'desc' },
+        skip: (query.page - 1) * query.perPage,
+        take: query.perPage,
+      }),
+      this.prisma.refund.count({ where }),
+    ]);
+    return {
+      rows: rows.map((refund) => ({
+        ...refund,
+        transfer:
+          refund.status === 'PENDING'
+            ? refundTransferInstructions(refund)
+            : null,
+      })),
+      total,
+    };
+  }
+
+  async adminBankTransactions(query: AdminBankTransactionQueryDto) {
+    const where: Prisma.BankTransactionWhereInput = query.outcome
+      ? { outcome: query.outcome }
+      : {};
+    const [rows, total] = await this.prisma.$transaction([
+      this.prisma.bankTransaction.findMany({
+        where,
+        omit: { payload: true },
+        orderBy: { createdAt: 'desc' },
+        skip: (query.page - 1) * query.perPage,
+        take: query.perPage,
+      }),
+      this.prisma.bankTransaction.count({ where }),
+    ]);
+    return {
+      rows: rows.map((row) => ({ ...row, amountVnd: Number(row.amountVnd) })),
+      total,
+    };
+  }
+
+  /**
+   * SePay webhook: money in matches a deposit by its payment code, money out
+   * matches a pending refund by its refund code. Every delivery is logged once
+   * in BankTransaction; repeated deliveries are acknowledged without effect.
+   */
+  async handleSepayWebhook(body: unknown) {
+    const parsed = sepayPayloadSchema.safeParse(body);
+    if (!parsed.success)
+      throw new BadRequestException('Dữ liệu webhook SePay không hợp lệ.');
+    const data = parsed.data;
+    const providerTxnId = String(data.id);
+    const known = await this.prisma.bankTransaction.findUnique({
+      where: { provider_providerTxnId: { provider: 'SEPAY', providerTxnId } },
+      select: { outcome: true },
+    });
+    if (known)
+      return { success: true, duplicate: true, outcome: known.outcome };
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        let outcome: BankTransactionOutcome = 'UNMATCHED';
+        let note: string | null = null;
+        let paymentId: string | null = null;
+        let refundId: string | null = null;
+        if (
+          env.SEPAY_ACCOUNT_NUMBER &&
+          data.accountNumber &&
+          data.accountNumber !== env.SEPAY_ACCOUNT_NUMBER
+        ) {
+          outcome = 'IGNORED';
+          note = 'Giao dịch thuộc tài khoản khác tài khoản nhận cọc.';
+        } else if (data.transferType === 'in') {
+          const code = extractPaymentCode(data.code, data.content);
+          const payment = code
+            ? await tx.payment.findUnique({
+                where: { providerReference: code },
+                select: { id: true, method: true },
+              })
+            : null;
+          if (!code) note = 'Không tìm thấy mã thanh toán trong nội dung.';
+          else if (!payment) note = `Mã ${code} không thuộc khoản nào.`;
+          else if (payment.method !== 'SEPAY') {
+            outcome = 'NEEDS_REVIEW';
+            paymentId = payment.id;
+            note = 'Mã thuộc khoản không dùng SePay.';
+          } else if (data.transferAmount > MAX_INT_VND) {
+            outcome = 'NEEDS_REVIEW';
+            paymentId = payment.id;
+            note = 'Số tiền vượt giới hạn xử lý tự động.';
+          } else {
+            paymentId = payment.id;
+            const result = await this.applyProviderEventTx(
+              tx,
+              {
+                eventId: `SEPAY:${providerTxnId}`,
+                paymentId: payment.id,
+                amountVnd: data.transferAmount,
+                result: 'SUCCEEDED',
+              },
+              'SEPAY',
+            );
+            outcome =
+              result.outcome === 'SUCCEEDED'
+                ? 'MATCHED_PAYMENT'
+                : 'NEEDS_REVIEW';
+            note =
+              result.outcome === 'LATE_PAID'
+                ? (result.reason ?? 'Tiền đến muộn.')
+                : (result.reason ?? null);
+          }
+        } else {
+          const code = extractRefundCode(data.code, data.content);
+          const refund = code
+            ? await tx.refund.findUnique({
+                where: { transferCode: code },
+                select: { id: true },
+              })
+            : null;
+          if (!code) {
+            outcome = 'IGNORED';
+            note = 'Tiền ra không mang mã hoàn tiền.';
+          } else if (!refund) note = `Mã hoàn ${code} không tồn tại.`;
+          else {
+            refundId = refund.id;
+            const current = await this.lockRefund(tx, refund.id);
+            paymentId = current.paymentId;
+            if (current.status !== 'PENDING') {
+              outcome = 'NEEDS_REVIEW';
+              note = 'Khoản hoàn đã hoàn tất trước đó; có thể chuyển trùng.';
+            } else if (data.transferAmount !== current.amountVnd) {
+              outcome = 'NEEDS_REVIEW';
+              note = `Số tiền chuyển ${data.transferAmount} khác khoản hoàn ${current.amountVnd}.`;
+            } else {
+              await this.completeRefundTx(tx, refund.id, {
+                method: 'SEPAY',
+                evidenceReference: `SEPAY:${providerTxnId}${data.referenceCode ? `/${data.referenceCode}` : ''}`,
+              });
+              outcome = 'MATCHED_REFUND';
+            }
+          }
+        }
+        await tx.bankTransaction.create({
+          data: {
+            provider: 'SEPAY',
+            providerTxnId,
+            gateway: data.gateway,
+            accountNumber: data.accountNumber,
+            subAccount: data.subAccount,
+            transactionDate: data.transactionDate,
+            transferType: data.transferType,
+            amountVnd: BigInt(data.transferAmount),
+            code: data.code,
+            content: data.content,
+            referenceCode: data.referenceCode,
+            payload: body as Prisma.InputJsonValue,
+            outcome,
+            note,
+            paymentId,
+            refundId,
+          },
+        });
+        if (outcome === 'NEEDS_REVIEW' || outcome === 'UNMATCHED')
+          this.logger.warn(
+            `SePay transaction ${providerTxnId} ${outcome}: ${note ?? ''}`,
+          );
+        return { success: true, duplicate: false, outcome };
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2002') {
+        const again = await this.prisma.bankTransaction.findUnique({
+          where: {
+            provider_providerTxnId: { provider: 'SEPAY', providerTxnId },
+          },
+          select: { outcome: true },
+        });
+        if (again)
+          return { success: true, duplicate: true, outcome: again.outcome };
+      }
       throw error;
     }
   }

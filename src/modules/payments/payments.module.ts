@@ -4,7 +4,9 @@ import {
   AdminPaymentsController,
   CustomerPaymentsController,
   SandboxPaymentsController,
+  PaymentBanksController,
   SandboxWebhookController,
+  SepayWebhookController,
 } from './payments.controller.js';
 import { PaymentsService } from './payments.service.js';
 
@@ -15,6 +17,8 @@ import { PaymentsService } from './payments.service.js';
     AdminPaymentsController,
     SandboxPaymentsController,
     SandboxWebhookController,
+    SepayWebhookController,
+    PaymentBanksController,
   ],
   providers: [PaymentsService],
 })
