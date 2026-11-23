@@ -67,6 +67,11 @@ export class ShootStatusDto {
     | 'CANCELLED';
 }
 
+export class ReassignPhotographerDto {
+  @IsUUID() photographerId!: string;
+  @IsString() @MinLength(2) @MaxLength(500) reason!: string;
+}
+
 export class ShootPhotoUploadDto {
   @IsString() @MinLength(1) @MaxLength(255) fileName!: string;
   @IsIn(['image/jpeg', 'image/png', 'image/webp', 'image/avif'])

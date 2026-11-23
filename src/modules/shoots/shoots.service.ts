@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -12,6 +13,7 @@ import type { AuthUser } from '../auth/auth.types.js';
 import type {
   CreateShootDto,
   CreateTimeBlockDto,
+  ReassignPhotographerDto,
   ReplaceWeeklyHoursDto,
   ShootPhotoUploadDto,
   ShootQueryDto,
@@ -40,8 +42,14 @@ const activeStatuses: ShootStatus[] = [
 ];
 const occupiedStatuses: ShootStatus[] = [
   ...activeStatuses,
+  'PHOTO_SELECTION',
   'DEPOSIT_PAID',
   'RESCHEDULE_REQUESTED',
+];
+const reassignableStatuses: ShootStatus[] = [
+  'ASSIGNED',
+  'DEPOSIT_PAID',
+  'CONFIRMED',
 ];
 
 function range(startAt: string, endAt: string, maxHours = 12) {
@@ -425,6 +433,170 @@ export class ShootsService {
           endAt: end,
           history: { create: { actorId: user.id, toStatus: 'ASSIGNED' } },
         },
+        include: bookingInclude,
+      });
+    });
+  }
+
+  private async availableForBooking(
+    tx: Prisma.TransactionClient,
+    booking: {
+      id: string;
+      startAt: Date;
+      endAt: Date;
+      bookingBufferSnapshotMinutes: number | null;
+    },
+    photographerId: string,
+  ) {
+    const profile = await tx.photographerProfile.findUnique({
+      where: { id: photographerId },
+      include: { user: true, weeklyHours: true },
+    });
+    if (
+      !profile ||
+      profile.user.status !== 'ACTIVE' ||
+      !profile.isAvailable ||
+      !fitsWeekly(booking.startAt, booking.endAt, profile.weeklyHours)
+    )
+      return null;
+    const bufferMinutes =
+      booking.bookingBufferSnapshotMinutes ??
+      (
+        await tx.studioSettings.findUnique({
+          where: { id: 'lumora' },
+          select: { bookingBufferMinutes: true },
+        })
+      )?.bookingBufferMinutes ??
+      0;
+    const proposedHold = bufferedInterval(
+      booking.startAt,
+      booking.endAt,
+      bufferMinutes,
+    );
+    const block = await tx.photographerTimeBlock.findFirst({
+      where: {
+        photographerId,
+        startAt: { lt: booking.endAt },
+        endAt: { gt: booking.startAt },
+      },
+      select: { id: true },
+    });
+    if (block) return null;
+    const conflict = await tx.shootBooking.findFirst({
+      where: {
+        id: { not: booking.id },
+        photographerId,
+        status: { in: occupiedStatuses },
+        startAt: {
+          lt: new Date(booking.endAt.getTime() + bufferMinutes * 60_000),
+        },
+        endAt: {
+          gt: new Date(booking.startAt.getTime() - bufferMinutes * 60_000),
+        },
+      },
+      select: { id: true },
+    });
+    if (conflict) return null;
+    const hold = await tx.resourceHold.findFirst({
+      where: {
+        bookingId: { not: booking.id },
+        resourceKey: `PHOTOGRAPHER:${photographerId}`,
+        releasedAt: null,
+        expiresAt: { gt: new Date() },
+        startAt: { lt: proposedHold.endAt },
+        endAt: { gt: proposedHold.startAt },
+      },
+      select: { id: true },
+    });
+    return hold ? null : profile;
+  }
+
+  async availablePhotographers(user: AuthUser, id: string) {
+    const booking = await this.get(user, id);
+    if (
+      !reassignableStatuses.includes(booking.status) ||
+      booking.startAt <= new Date()
+    )
+      throw new BadRequestException('Đơn không thể đổi nhiếp ảnh gia lúc này.');
+    return this.prisma.$transaction(async (tx) => {
+      const profiles = await tx.photographerProfile.findMany({
+        where: {
+          id: { not: booking.photographerId },
+          isAvailable: true,
+          user: { status: 'ACTIVE' },
+          weeklyHours: {
+            some: { weekday: localTime(booking.startAt).weekday },
+          },
+        },
+        select: { id: true },
+        orderBy: { displayName: 'asc' },
+      });
+      const available: { id: string; displayName: string }[] = [];
+      for (const profile of profiles) {
+        const candidate = await this.availableForBooking(
+          tx,
+          booking,
+          profile.id,
+        );
+        if (candidate)
+          available.push({
+            id: candidate.id,
+            displayName: candidate.displayName,
+          });
+      }
+      return available;
+    });
+  }
+
+  async reassignPhotographer(
+    user: AuthUser,
+    id: string,
+    dto: ReassignPhotographerDto,
+  ) {
+    if (dto.reason.trim().length < 2)
+      throw new BadRequestException('Vui lòng nhập lý do đổi nhiếp ảnh gia.');
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "ShootBooking" WHERE id = ${id}::uuid FOR UPDATE`;
+      const booking = await tx.shootBooking.findUnique({ where: { id } });
+      if (!booking) throw new NotFoundException('Không tìm thấy đơn đặt lịch.');
+      if (
+        !reassignableStatuses.includes(booking.status) ||
+        booking.startAt <= new Date()
+      )
+        throw new BadRequestException(
+          'Đơn không thể đổi nhiếp ảnh gia lúc này.',
+        );
+      if (booking.photographerId === dto.photographerId)
+        throw new BadRequestException('Nhiếp ảnh gia này đã được phân công.');
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${dto.photographerId}))`;
+      const candidate = await this.availableForBooking(
+        tx,
+        booking,
+        dto.photographerId,
+      );
+      if (!candidate)
+        throw new ConflictException(
+          'Nhiếp ảnh gia không còn khả dụng cho lịch này.',
+        );
+      const previous = await tx.photographerProfile.findUniqueOrThrow({
+        where: { id: booking.photographerId },
+        select: { displayName: true },
+      });
+      await tx.shootBooking.update({
+        where: { id },
+        data: { photographerId: candidate.id },
+      });
+      await tx.shootStatusHistory.create({
+        data: {
+          bookingId: id,
+          actorId: user.id,
+          fromStatus: booking.status,
+          toStatus: booking.status,
+          reason: `Đổi nhiếp ảnh gia ${previous.displayName} (${booking.photographerId}) → ${candidate.displayName} (${candidate.id}). ${dto.reason.trim()}`,
+        },
+      });
+      return tx.shootBooking.findUniqueOrThrow({
+        where: { id },
         include: bookingInclude,
       });
     });

@@ -15,6 +15,7 @@ import type { AuthUser } from '../auth/auth.types.js';
 import {
   CreateShootDto,
   CreateTimeBlockDto,
+  ReassignPhotographerDto,
   ReplaceWeeklyHoursDto,
   RevisionDto,
   ShootPhotoUploadDto,
@@ -126,6 +127,19 @@ export class AdminShootsController {
   }
   @Post() create(@CurrentUser() user: AuthUser, @Body() dto: CreateShootDto) {
     return this.shoots.create(user, dto);
+  }
+  @Get(':id/available-photographers') availablePhotographers(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.shoots.availablePhotographers(user, id);
+  }
+  @Patch(':id/photographer') reassignPhotographer(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReassignPhotographerDto,
+  ) {
+    return this.shoots.reassignPhotographer(user, id, dto);
   }
   @Patch(':id/status') status(
     @CurrentUser() user: AuthUser,
