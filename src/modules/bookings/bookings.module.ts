@@ -13,5 +13,6 @@ import { BookingsService } from './bookings.service.js';
     AdminBookingRescheduleController,
   ],
   providers: [BookingsService],
+  exports: [BookingsService],
 })
 export class BookingsModule {}

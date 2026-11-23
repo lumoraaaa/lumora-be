@@ -605,6 +605,7 @@ export class ShootsService {
   async transition(user: AuthUser, id: string, next: ShootStatus) {
     await this.get(user, id);
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "ShootBooking" WHERE id = ${id}::uuid FOR UPDATE`;
       const item = await tx.shootBooking.findUniqueOrThrow({
         where: { id },
         include: { photos: true },
@@ -619,12 +620,37 @@ export class ShootsService {
       };
       const allowed =
         user.role === 'ADMIN'
-          ? (next === 'CANCELLED' &&
+          ? (next === 'CONFIRMED' && item.status === 'DEPOSIT_PAID') ||
+            (next === 'CANCELLED' &&
               !['CANCELLED', 'COMPLETED', 'EXPIRED'].includes(item.status)) ||
             (next === 'COMPLETED' && item.status === 'DELIVERED')
           : (photographerNext[item.status] ?? []).includes(next);
       if (!allowed)
         throw new BadRequestException('Chuyển trạng thái không hợp lệ.');
+      if (next === 'CONFIRMED') {
+        const profile = await tx.photographerProfile.findUnique({
+          where: { id: item.photographerId },
+          include: { user: true, weeklyHours: true },
+        });
+        const blocked = await tx.photographerTimeBlock.findFirst({
+          where: {
+            photographerId: item.photographerId,
+            startAt: { lt: item.endAt },
+            endAt: { gt: item.startAt },
+          },
+        });
+        if (
+          !profile ||
+          profile.user.status !== 'ACTIVE' ||
+          !profile.isAvailable ||
+          !fitsWeekly(item.startAt, item.endAt, profile.weeklyHours) ||
+          blocked ||
+          item.startAt <= new Date()
+        )
+          throw new BadRequestException(
+            'Nhiếp ảnh gia không còn khả dụng để xác nhận đơn.',
+          );
+      }
       if (
         next === 'DELIVERED' &&
         (!item.photos.some((p) => p.kind === 'FINAL' && p.status === 'READY') ||
@@ -639,6 +665,10 @@ export class ShootsService {
         include: bookingInclude,
       });
       if (next === 'CANCELLED') {
+        await tx.payment.updateMany({
+          where: { bookingId: id, kind: 'DEPOSIT', status: 'PENDING' },
+          data: { status: 'EXPIRED' },
+        });
         await tx.resourceHold.updateMany({
           where: { bookingId: id, releasedAt: null },
           data: { releasedAt: new Date() },

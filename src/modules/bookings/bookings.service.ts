@@ -197,6 +197,10 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
                 decidedAt: now,
               },
             });
+          await tx.payment.updateMany({
+            where: { bookingId: item.id, kind: 'DEPOSIT', status: 'PENDING' },
+            data: { status: 'EXPIRED' },
+          });
           await tx.resourceHold.updateMany({
             where: { bookingId: item.id, releasedAt: null },
             data: { releasedAt: now },
@@ -833,6 +837,10 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
             decidedAt: new Date(),
           },
         });
+      await tx.payment.updateMany({
+        where: { bookingId: id, kind: 'DEPOSIT', status: 'PENDING' },
+        data: { status: 'EXPIRED' },
+      });
       await tx.resourceHold.updateMany({
         where: { bookingId: id, releasedAt: null },
         data: { releasedAt: new Date() },

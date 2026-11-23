@@ -76,6 +76,35 @@ enum RescheduleRequestStatus {
   CANCELLED
 }
 
+enum PaymentKind {
+  DEPOSIT
+  FINAL
+}
+
+enum PaymentMethod {
+  SANDBOX
+  CASH
+  BANK_TRANSFER
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  EXPIRED
+  NEEDS_REVIEW
+  LATE_PAID
+  REFUND_PENDING
+  REFUNDED
+}
+
+enum PaymentEventOutcome {
+  SUCCEEDED
+  FAILED
+  NEEDS_REVIEW
+  LATE_PAID
+}
+
 enum ShootPhotoKind {
   PREVIEW
   FINAL
@@ -100,6 +129,8 @@ model User {
   articles         Article[]
   createdShoots    ShootBooking[]       @relation("ShootCreator")
   customerBookings ShootBooking[]       @relation("CustomerBookings")
+  recordedPayments Payment[]            @relation("PaymentRecorder")
+  recordedRefunds  Refund[]             @relation("RefundRecorder")
   createdAt        DateTime             @default(now())
   updatedAt        DateTime             @updatedAt
 
@@ -359,6 +390,7 @@ model ShootBooking {
   photos                        ShootPhoto[]
   history                       ShootStatusHistory[]
   rescheduleRequests            BookingRescheduleRequest[]
+  payments                      Payment[]
   createdAt                     DateTime                   @default(now())
   updatedAt                     DateTime                   @updatedAt
 
@@ -367,6 +399,58 @@ model ShootBooking {
   @@index([status, startAt])
   @@index([status, holdExpiresAt])
   @@index([customerId, createdAt])
+}
+
+model Payment {
+  id                String               @id @default(uuid()) @db.Uuid
+  bookingId         String               @db.Uuid
+  booking           ShootBooking         @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  kind              PaymentKind
+  method            PaymentMethod
+  status            PaymentStatus        @default(PENDING)
+  amountVnd         Int
+  receivedVnd       Int                  @default(0)
+  evidenceReference String?
+  recordedById      String?              @db.Uuid
+  recordedBy        User?                @relation("PaymentRecorder", fields: [recordedById], references: [id], onDelete: Restrict)
+  checkoutExpiresAt DateTime?
+  transactions      PaymentTransaction[]
+  refunds           Refund[]
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  @@index([bookingId, kind, status])
+  @@index([status, createdAt])
+  @@unique([method, evidenceReference])
+}
+
+model PaymentTransaction {
+  id              String              @id @default(uuid()) @db.Uuid
+  paymentId       String              @db.Uuid
+  payment         Payment             @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  providerEventId String              @unique
+  amountVnd       Int
+  outcome         PaymentEventOutcome
+  reason          String?
+  createdAt       DateTime            @default(now())
+
+  @@index([paymentId, createdAt])
+}
+
+model Refund {
+  id                String        @id @default(uuid()) @db.Uuid
+  paymentId         String        @db.Uuid
+  payment           Payment       @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  amountVnd         Int
+  method            PaymentMethod
+  evidenceReference String
+  reason            String
+  recordedById      String        @db.Uuid
+  recordedBy        User          @relation("RefundRecorder", fields: [recordedById], references: [id], onDelete: Restrict)
+  createdAt         DateTime      @default(now())
+
+  @@index([paymentId, createdAt])
+  @@unique([method, evidenceReference])
 }
 
 model BookingRescheduleRequest {

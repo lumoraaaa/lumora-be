@@ -1,0 +1,55 @@
+import { Type } from 'class-transformer';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+
+export class SandboxWebhookDto {
+  @IsString() @MinLength(4) @MaxLength(120) eventId!: string;
+  @IsUUID() paymentId!: string;
+  @IsInt() @Min(1) amountVnd!: number;
+  @IsIn(['SUCCEEDED', 'FAILED']) result!: 'SUCCEEDED' | 'FAILED';
+}
+
+export class SandboxCheckoutDto {
+  @IsString() @MinLength(64) @MaxLength(64) token!: string;
+}
+
+export class RecordFinalPaymentDto {
+  @IsInt() @Min(1) amountVnd!: number;
+  @IsIn(['CASH', 'BANK_TRANSFER']) method!: 'CASH' | 'BANK_TRANSFER';
+  @IsString() @MinLength(2) @MaxLength(200) evidenceReference!: string;
+}
+
+export class RecordRefundDto extends RecordFinalPaymentDto {
+  @IsString() @MinLength(2) @MaxLength(500) reason!: string;
+}
+
+export class AdminPaymentQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page = 1;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) perPage = 10;
+  @IsOptional() @IsString() @MaxLength(100) q?: string;
+  @IsOptional()
+  @IsIn([
+    'PENDING',
+    'SUCCEEDED',
+    'FAILED',
+    'EXPIRED',
+    'NEEDS_REVIEW',
+    'LATE_PAID',
+    'REFUND_PENDING',
+    'REFUNDED',
+  ])
+  status?: string;
+  @IsOptional()
+  @IsIn(['createdAt', 'amountVnd', 'status'])
+  sort: 'createdAt' | 'amountVnd' | 'status' = 'createdAt';
+  @IsOptional() @IsIn(['asc', 'desc']) order: 'asc' | 'desc' = 'desc';
+}

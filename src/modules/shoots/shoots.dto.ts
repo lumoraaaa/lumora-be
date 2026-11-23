@@ -49,6 +49,7 @@ export class CreateShootDto {
 
 export class ShootStatusDto {
   @IsIn([
+    'CONFIRMED',
     'IN_PROGRESS',
     'SHOT',
     'PHOTO_SELECTION',
@@ -58,6 +59,7 @@ export class ShootStatusDto {
     'CANCELLED',
   ])
   status!:
+    | 'CONFIRMED'
     | 'IN_PROGRESS'
     | 'SHOT'
     | 'PHOTO_SELECTION'
@@ -88,12 +90,18 @@ export class ShootQueryDto {
   @IsOptional() @IsString() @MaxLength(100) q?: string;
   @IsOptional()
   @IsIn([
+    'PENDING_DEPOSIT',
+    'DEPOSIT_PAID',
+    'CONFIRMED',
     'ASSIGNED',
     'IN_PROGRESS',
     'SHOT',
+    'PHOTO_SELECTION',
     'EDITING',
     'DELIVERED',
     'COMPLETED',
+    'EXPIRED',
+    'RESCHEDULE_REQUESTED',
     'CANCELLED',
   ])
   status?: string;
