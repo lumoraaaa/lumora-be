@@ -15,6 +15,7 @@ import {
   bufferedInterval,
   parseStudioHours,
 } from '../availability/availability.service.js';
+import { readTiers } from './cancellation-policy.js';
 import type {
   CreateBookingDto,
   CustomerBookingQueryDto,
@@ -44,7 +45,7 @@ const WEEKDAYS = [
   'friday',
   'saturday',
 ] as const;
-const bookingSelect = {
+export const bookingSelect = {
   id: true,
   code: true,
   status: true,
@@ -61,6 +62,13 @@ const bookingSelect = {
   reschedulePolicySnapshot: true,
   rescheduleCutoffHoursSnapshot: true,
   cancellationPolicySnapshot: true,
+  cancellationTiersSnapshot: true,
+  cancelledAt: true,
+  cancelledBy: true,
+  cancellationReason: true,
+  cancellationRefundPercent: true,
+  cancellationFeeVnd: true,
+  cancellationRefundVnd: true,
   customerName: true,
   customerEmail: true,
   location: true,
@@ -440,6 +448,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
               reschedulePolicySnapshot: studio?.reschedulePolicy,
               rescheduleCutoffHoursSnapshot: studio?.rescheduleCutoffHours ?? 0,
               cancellationPolicySnapshot: studio?.cancellationPolicy,
+              cancellationTiersSnapshot: readTiers(studio?.cancellationTiers),
               holdExpiresAt: expiresAt,
               history: {
                 create: { actorId: user.id, toStatus: 'PENDING_DEPOSIT' },
@@ -794,70 +803,5 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         );
       throw error;
     }
-  }
-
-  async cancel(user: AuthUser, id: string, reason: string) {
-    await this.expireDue();
-    if (reason.trim().length < 2)
-      throw new BadRequestException('Vui lòng nhập lý do hủy.');
-    return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "ShootBooking" WHERE id = ${id}::uuid FOR UPDATE`;
-      const booking = await tx.shootBooking.findFirst({
-        where: { id, customerId: user.id },
-      });
-      if (!booking) throw new NotFoundException('Không tìm thấy đơn đặt lịch.');
-      const request =
-        booking.status === 'RESCHEDULE_REQUESTED'
-          ? await tx.bookingRescheduleRequest.findFirst({
-              where: { bookingId: id, status: 'PENDING' },
-            })
-          : null;
-      if (
-        booking.status !== 'PENDING_DEPOSIT' &&
-        !(
-          booking.status === 'RESCHEDULE_REQUESTED' &&
-          request?.previousStatus === 'PENDING_DEPOSIT'
-        )
-      )
-        throw new BadRequestException(
-          'Đơn này không thể hủy ở trạng thái hiện tại.',
-        );
-      const changed = await tx.shootBooking.updateMany({
-        where: { id, customerId: user.id, status: booking.status },
-        data: { status: 'CANCELLED' },
-      });
-      if (!changed.count)
-        throw new ConflictException('Trạng thái đơn vừa thay đổi.');
-      if (request)
-        await tx.bookingRescheduleRequest.update({
-          where: { id: request.id },
-          data: {
-            status: 'CANCELLED',
-            decisionReason: `Khách hủy đơn: ${reason.trim()}`,
-            decidedAt: new Date(),
-          },
-        });
-      await tx.payment.updateMany({
-        where: { bookingId: id, kind: 'DEPOSIT', status: 'PENDING' },
-        data: { status: 'EXPIRED' },
-      });
-      await tx.resourceHold.updateMany({
-        where: { bookingId: id, releasedAt: null },
-        data: { releasedAt: new Date() },
-      });
-      await tx.shootStatusHistory.create({
-        data: {
-          bookingId: id,
-          actorId: user.id,
-          fromStatus: booking.status,
-          toStatus: 'CANCELLED',
-          reason: reason.trim(),
-        },
-      });
-      return tx.shootBooking.findUniqueOrThrow({
-        where: { id },
-        select: bookingSelect,
-      });
-    });
   }
 }

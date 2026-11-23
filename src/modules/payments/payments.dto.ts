@@ -9,7 +9,9 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+import { RefundAccountDto } from '../bookings/bookings.dto.js';
 
 export class SandboxWebhookDto {
   @IsString() @MinLength(4) @MaxLength(120) eventId!: string;
@@ -57,6 +59,15 @@ export class AdminPaymentQueryDto {
 export class CompleteRefundDto {
   @IsIn(['BANK_TRANSFER', 'CASH']) method!: 'BANK_TRANSFER' | 'CASH';
   @IsString() @MinLength(2) @MaxLength(200) evidenceReference!: string;
+}
+
+export class CreateRefundRequestDto {
+  @IsInt() @Min(1) amountVnd!: number;
+  @IsString() @MinLength(2) @MaxLength(500) reason!: string;
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => RefundAccountDto)
+  refundAccount?: RefundAccountDto;
 }
 
 export class AdminRefundQueryDto {

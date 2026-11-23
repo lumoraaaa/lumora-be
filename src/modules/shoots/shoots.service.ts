@@ -10,6 +10,7 @@ import { PrismaService } from '../database/prisma.service.js';
 import { PortfolioStorageService } from '../portfolio/portfolio-storage.service.js';
 import { bufferedInterval } from '../availability/availability.service.js';
 import type { AuthUser } from '../auth/auth.types.js';
+import { CancellationService } from '../bookings/cancellation.service.js';
 import type {
   CreateShootDto,
   CreateTimeBlockDto,
@@ -99,6 +100,7 @@ export class ShootsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: PortfolioStorageService,
+    private readonly cancellations: CancellationService,
   ) {}
 
   private async profile(userId: string) {
@@ -604,6 +606,19 @@ export class ShootsService {
 
   async transition(user: AuthUser, id: string, next: ShootStatus) {
     await this.get(user, id);
+    if (next === 'CANCELLED' && user.role === 'ADMIN') {
+      // Cancelling goes through the policy so received money becomes refunds.
+      await this.cancellations.cancel({
+        bookingId: id,
+        actor: user,
+        initiator: 'STUDIO',
+        reason: 'Quản trị viên hủy đơn.',
+      });
+      return this.prisma.shootBooking.findUniqueOrThrow({
+        where: { id },
+        include: bookingInclude,
+      });
+    }
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "ShootBooking" WHERE id = ${id}::uuid FOR UPDATE`;
       const item = await tx.shootBooking.findUniqueOrThrow({

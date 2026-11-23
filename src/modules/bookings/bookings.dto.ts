@@ -12,6 +12,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 
 export class CreateBookingDto {
@@ -58,11 +59,44 @@ export class CustomerBookingQueryDto {
   perPage = 10;
 }
 
+export class RefundAccountDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(40)
+  bankCode!: string;
+
+  @IsString()
+  @MinLength(4)
+  @MaxLength(40)
+  accountNumber!: string;
+
+  @IsString()
+  @MinLength(2)
+  @MaxLength(100)
+  accountName!: string;
+}
+
 export class CancelBookingDto {
   @IsString()
   @MinLength(2)
   @MaxLength(500)
   reason!: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => RefundAccountDto)
+  refundAccount?: RefundAccountDto;
+}
+
+export class AdminCancelBookingDto extends CancelBookingDto {
+  @IsIn(['CUSTOMER', 'STUDIO'])
+  initiator!: 'CUSTOMER' | 'STUDIO';
+}
+
+export class CancellationQuoteQueryDto {
+  @IsOptional()
+  @IsIn(['CUSTOMER', 'STUDIO'])
+  initiator: 'CUSTOMER' | 'STUDIO' = 'STUDIO';
 }
 
 export class RequestRescheduleDto {

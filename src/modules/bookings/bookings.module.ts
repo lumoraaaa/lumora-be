@@ -5,6 +5,7 @@ import {
   MyBookingsController,
 } from './bookings.controller.js';
 import { BookingsService } from './bookings.service.js';
+import { CancellationService } from './cancellation.service.js';
 
 @Module({
   controllers: [
@@ -12,7 +13,7 @@ import { BookingsService } from './bookings.service.js';
     MyBookingsController,
     AdminBookingRescheduleController,
   ],
-  providers: [BookingsService],
-  exports: [BookingsService],
+  providers: [BookingsService, CancellationService],
+  exports: [BookingsService, CancellationService],
 })
 export class BookingsModule {}

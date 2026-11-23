@@ -16,10 +16,12 @@ import { env } from '../../config/env.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { BookingsService } from '../bookings/bookings.service.js';
 import { PrismaService } from '../database/prisma.service.js';
+import { normalizeRefundAccount } from '../bookings/cancellation.service.js';
 import type {
   AdminBankTransactionQueryDto,
   AdminRefundQueryDto,
   CompleteRefundDto,
+  CreateRefundRequestDto,
   AdminPaymentQueryDto,
   RecordFinalPaymentDto,
   RecordRefundDto,
@@ -34,6 +36,7 @@ import {
   extractPaymentCode,
   extractRefundCode,
   newPaymentCode,
+  newRefundCode,
   refundTransferInstructions,
   sepayPayloadSchema,
   sepayTransferInstructions,
@@ -747,6 +750,67 @@ export class PaymentsService {
         throw new ConflictException('Chứng từ hoàn tiền đã được ghi nhận.');
       throw error;
     }
+  }
+
+  /**
+   * Admin opens a refund that will be paid by bank transfer and confirmed
+   * automatically by SePay (money-out webhook with the refund code).
+   */
+  async createRefundRequest(
+    user: AuthUser,
+    paymentId: string,
+    dto: CreateRefundRequestDto,
+  ) {
+    const account = normalizeRefundAccount(dto.refundAccount);
+    const reason = dto.reason.trim();
+    if (reason.length < 2)
+      throw new BadRequestException('Cần lý do hoàn tiền.');
+    return this.prisma.$transaction(async (tx) => {
+      const preliminary = await tx.payment.findUnique({
+        where: { id: paymentId },
+        select: { bookingId: true },
+      });
+      if (!preliminary)
+        throw new NotFoundException('Không tìm thấy khoản thanh toán.');
+      await tx.$queryRaw`SELECT id FROM "ShootBooking" WHERE id = ${preliminary.bookingId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${paymentId}::uuid FOR UPDATE`;
+      const payment = await tx.payment.findUniqueOrThrow({
+        where: { id: paymentId },
+        include: { booking: true, refunds: true },
+      });
+      if (
+        !['CANCELLED', 'EXPIRED'].includes(payment.booking.status) &&
+        !['LATE_PAID', 'NEEDS_REVIEW'].includes(payment.status)
+      )
+        throw new BadRequestException(
+          'Chỉ hoàn tiền cho đơn đã hủy/hết hạn hoặc thanh toán đến muộn.',
+        );
+      const refunded = payment.refunds.reduce(
+        (sum, refund) => sum + refund.amountVnd,
+        0,
+      );
+      if (
+        !payment.receivedVnd ||
+        dto.amountVnd > payment.receivedVnd - refunded
+      )
+        throw new BadRequestException('Số tiền hoàn vượt quá khoản đã nhận.');
+      const refund = await tx.refund.create({
+        data: {
+          paymentId,
+          status: 'PENDING',
+          amountVnd: dto.amountVnd,
+          method: payment.method === 'SANDBOX' ? 'SANDBOX' : 'SEPAY',
+          reason,
+          transferCode: newRefundCode(),
+          recipientBankCode: account?.bankCode,
+          recipientAccountNumber: account?.accountNumber,
+          recipientAccountName: account?.accountName,
+          recordedById: user.id,
+        },
+      });
+      await this.settleRefundStatus(tx, paymentId);
+      return { ...refund, transfer: refundTransferInstructions(refund) };
+    });
   }
 
   async adminRefunds(query: AdminRefundQueryDto) {

@@ -20,6 +20,7 @@ import {
   AdminBankTransactionQueryDto,
   AdminRefundQueryDto,
   CompleteRefundDto,
+  CreateRefundRequestDto,
   AdminPaymentQueryDto,
   RecordFinalPaymentDto,
   RecordRefundDto,
@@ -95,6 +96,15 @@ export class AdminPaymentsController {
     @Body() dto: RecordFinalPaymentDto,
   ) {
     return this.payments.recordFinal(user, bookingId, dto);
+  }
+
+  @Post(':id/refund-requests')
+  createRefundRequest(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateRefundRequestDto,
+  ) {
+    return this.payments.createRefundRequest(user, id, dto);
   }
 
   @Post(':id/refunds')

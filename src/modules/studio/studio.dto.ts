@@ -11,7 +11,21 @@ import {
   MinLength,
   Min,
   Max,
+  ArrayMinSize,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+
+export class CancellationTierDto {
+  @IsInt()
+  @Min(0)
+  @Max(1440)
+  minHoursBefore!: number;
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  refundPercent!: number;
+}
 
 export class UpdateStudioDto {
   @IsOptional()
@@ -74,4 +88,11 @@ export class UpdateStudioDto {
   @IsString()
   @MaxLength(3000)
   cancellationPolicy?: string;
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(6)
+  @ValidateNested({ each: true })
+  @Type(() => CancellationTierDto)
+  cancellationTiers?: CancellationTierDto[];
 }
