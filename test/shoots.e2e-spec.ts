@@ -17,7 +17,9 @@ describe('Photographer workspace (e2e)', () => {
   const email = (name: string) => `shoot-${name}-${suffix}@example.test`;
   const password = 'PhotographerTest2026!';
   let profileId = '';
+  let profileBId = '';
   let bookingId = '';
+  let reassignBookingId = '';
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
@@ -55,6 +57,7 @@ describe('Photographer workspace (e2e)', () => {
         include: { photographer: true },
       });
       if (name === 'a') profileId = user.photographer!.id;
+      if (name === 'b') profileBId = user.photographer!.id;
     }
   });
 
@@ -68,6 +71,8 @@ describe('Photographer workspace (e2e)', () => {
       await Promise.all(photos.map((photo) => storage.remove(photo.objectKey)));
       await prisma.shootBooking.deleteMany({ where: { id: bookingId } });
     }
+    if (reassignBookingId)
+      await prisma.shootBooking.delete({ where: { id: reassignBookingId } });
     await prisma.photographerProfile.deleteMany({
       where: { user: { email: { in: [email('a'), email('b')] } } },
     });
@@ -242,5 +247,99 @@ describe('Photographer workspace (e2e)', () => {
       .patch(`/api/v1/admin/bookings/${bookingId}/status`)
       .send({ status: 'COMPLETED' })
       .expect(200);
+  });
+
+  it('reassigns only to an available photographer and transfers staff access', async () => {
+    const server = app.getHttpServer();
+    const admin = request.agent(server);
+    const a = request.agent(server);
+    const b = request.agent(server);
+    for (const [agent, name] of [
+      [admin, 'admin'],
+      [a, 'a'],
+      [b, 'b'],
+    ] as const)
+      await agent
+        .post('/api/v1/auth/login')
+        .send({ email: email(name), password })
+        .expect(200);
+    const start = new Date(Date.now() + 3 * 86_400_000);
+    start.setUTCHours(4, 0, 0, 0);
+    const end = new Date(start.getTime() + 2 * 3_600_000);
+    const weekday = new Date(start.getTime() + 7 * 3_600_000).getUTCDay();
+    await b
+      .patch('/api/v1/staff/schedule/weekly')
+      .send({ slots: [{ weekday, startMinute: 9 * 60, endMinute: 17 * 60 }] })
+      .expect(200);
+    const created = await admin
+      .post('/api/v1/admin/bookings')
+      .send({
+        photographerId: profileId,
+        customerName: 'Khách đổi nhiếp ảnh gia',
+        location: 'Studio',
+        startAt: start.toISOString(),
+        endAt: end.toISOString(),
+      })
+      .expect(201);
+    reassignBookingId = created.body.id;
+    const blocked = await b
+      .post('/api/v1/staff/schedule/blocks')
+      .send({
+        startAt: start.toISOString(),
+        endAt: end.toISOString(),
+        reason: 'Bận riêng',
+      })
+      .expect(201);
+    expect(
+      (
+        await admin
+          .get(
+            `/api/v1/admin/bookings/${reassignBookingId}/available-photographers`,
+          )
+          .expect(200)
+      ).body.some((candidate: { id: string }) => candidate.id === profileBId),
+    ).toBe(false);
+    await admin
+      .patch(`/api/v1/admin/bookings/${reassignBookingId}/photographer`)
+      .send({ photographerId: profileBId, reason: 'Thay người phụ trách' })
+      .expect(409);
+    await b
+      .delete(`/api/v1/staff/schedule/blocks/${blocked.body.blocks[0].id}`)
+      .expect(200);
+    const candidates = await admin
+      .get(
+        `/api/v1/admin/bookings/${reassignBookingId}/available-photographers`,
+      )
+      .expect(200);
+    expect(
+      candidates.body.some(
+        (candidate: { id: string }) => candidate.id === profileBId,
+      ),
+    ).toBe(true);
+    await b
+      .patch(`/api/v1/admin/bookings/${reassignBookingId}/photographer`)
+      .send({ photographerId: profileBId, reason: 'Không có quyền' })
+      .expect(403);
+    const reassigned = await admin
+      .patch(`/api/v1/admin/bookings/${reassignBookingId}/photographer`)
+      .send({ photographerId: profileBId, reason: 'Khách muốn đổi người chụp' })
+      .expect(200);
+    expect(reassigned.body.status).toBe('ASSIGNED');
+    expect(reassigned.body.photographer.id).toBe(profileBId);
+    expect(reassigned.body.history.at(-1).reason).toContain(
+      'Khách muốn đổi người chụp',
+    );
+    await a.get(`/api/v1/staff/bookings/${reassignBookingId}`).expect(404);
+    await b.get(`/api/v1/staff/bookings/${reassignBookingId}`).expect(200);
+    await admin
+      .post('/api/v1/admin/bookings')
+      .send({
+        photographerId: profileBId,
+        customerName: 'Trùng lịch sau đổi người',
+        location: 'Studio',
+        startAt: start.toISOString(),
+        endAt: end.toISOString(),
+      })
+      .expect(400);
   });
 });
