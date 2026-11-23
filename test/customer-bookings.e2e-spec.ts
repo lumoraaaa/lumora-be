@@ -9,6 +9,7 @@ import { AppModule } from '../src/app.module.js';
 import { AuthRateLimitService } from '../src/modules/auth/auth-rate-limit.service.js';
 import { hashPassword } from '../src/modules/auth/password.js';
 import { PrismaService } from '../src/modules/database/prisma.service.js';
+import { signSandboxWebhook } from '../src/modules/payments/sandbox-provider.js';
 
 const WEEKDAYS = [
   'sunday',
@@ -138,6 +139,18 @@ describe('Customer booking and hold (e2e)', () => {
   });
 
   afterAll(async () => {
+    const payments = await prisma.payment.findMany({
+      where: { booking: { customerId: { in: [customerAId, customerBId] } } },
+      select: { id: true },
+    });
+    const paymentIds = payments.map((payment) => payment.id);
+    await prisma.refund.deleteMany({
+      where: { paymentId: { in: paymentIds } },
+    });
+    await prisma.paymentTransaction.deleteMany({
+      where: { paymentId: { in: paymentIds } },
+    });
+    await prisma.payment.deleteMany({ where: { id: { in: paymentIds } } });
     await prisma.shootBooking.deleteMany({
       where: { customerId: { in: [customerAId, customerBId] } },
     });
@@ -527,5 +540,290 @@ describe('Customer booking and hold (e2e)', () => {
         })
       ).releasedAt,
     ).not.toBeNull();
+  });
+
+  it('verifies sandbox callbacks, keeps payment independent, handles late money and records refunds', async () => {
+    const server = app.getHttpServer();
+    const customer = request.agent(server);
+    const other = request.agent(server);
+    const admin = request.agent(server);
+    for (const [agent, name] of [
+      [customer, 'a'],
+      [other, 'b'],
+      [admin, 'admin'],
+    ] as const)
+      await agent
+        .post('/api/v1/auth/login')
+        .send({ email: email(name), password })
+        .expect(200);
+    const booking = await customer
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt,
+        location: 'Studio',
+        idempotencyKey: `test-${suffix}-payment`,
+      })
+      .expect(201);
+    const deposit = await customer
+      .post(`/api/v1/bookings/${booking.body.id}/payments/deposit`)
+      .expect(201);
+    const depositAmount = booking.body.depositSnapshotVnd as number;
+    const remainingAmount =
+      (booking.body.priceSnapshotVnd as number) - depositAmount;
+    expect(deposit.body.amountVnd).toBe(depositAmount);
+    expect(deposit.body.qrDataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(deposit.body.checkoutUrl).toContain('/pay/sandbox/');
+    expect(
+      (
+        await customer
+          .post(`/api/v1/bookings/${booking.body.id}/payments/deposit`)
+          .expect(201)
+      ).body.id,
+    ).toBe(deposit.body.id);
+    await other.get(`/api/v1/bookings/${booking.body.id}/payments`).expect(404);
+    const pending = await customer
+      .get(`/api/v1/bookings/${booking.body.id}`)
+      .expect(200);
+    expect(pending.body.status).toBe('PENDING_DEPOSIT');
+
+    const wrongAmount = {
+      eventId: `test-${suffix}-wrong-amount`,
+      paymentId: deposit.body.id as string,
+      amountVnd: depositAmount - 1,
+      result: 'SUCCEEDED' as const,
+    };
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    await request(server)
+      .post('/api/v1/payment-webhooks/sandbox')
+      .set('x-lumora-timestamp', timestamp)
+      .set('x-lumora-signature', '0'.repeat(64))
+      .send(wrongAmount)
+      .expect(401);
+    const reviewed = await request(server)
+      .post('/api/v1/payment-webhooks/sandbox')
+      .set('x-lumora-timestamp', timestamp)
+      .set('x-lumora-signature', signSandboxWebhook(timestamp, wrongAmount))
+      .send(wrongAmount)
+      .expect(201);
+    expect(reviewed.body.paymentStatus).toBe('NEEDS_REVIEW');
+    expect(
+      (await customer.get(`/api/v1/bookings/${booking.body.id}`).expect(200))
+        .body.status,
+    ).toBe('PENDING_DEPOSIT');
+    const replacement = await customer
+      .post(`/api/v1/bookings/${booking.body.id}/payments/deposit`)
+      .expect(201);
+    expect(replacement.body.id).not.toBe(deposit.body.id);
+    const success = {
+      eventId: `test-${suffix}-success`,
+      paymentId: replacement.body.id as string,
+      amountVnd: replacement.body.amountVnd as number,
+      result: 'SUCCEEDED' as const,
+    };
+    const signature = signSandboxWebhook(timestamp, success);
+    const accepted = await request(server)
+      .post('/api/v1/payment-webhooks/sandbox')
+      .set('x-lumora-timestamp', timestamp)
+      .set('x-lumora-signature', signature)
+      .send(success)
+      .expect(201);
+    expect(accepted.body.paymentStatus).toBe('SUCCEEDED');
+    expect(
+      (
+        await request(server)
+          .post('/api/v1/payment-webhooks/sandbox')
+          .set('x-lumora-timestamp', timestamp)
+          .set('x-lumora-signature', signature)
+          .send(success)
+          .expect(201)
+      ).body.duplicate,
+    ).toBe(true);
+    const paidBooking = await customer
+      .get(`/api/v1/bookings/${booking.body.id}`)
+      .expect(200);
+    expect(paidBooking.body.status).toBe('DEPOSIT_PAID');
+    const adminPayments = await admin
+      .get('/api/v1/admin/payments')
+      .query({
+        q: booking.body.code,
+        status: 'SUCCEEDED',
+        page: 1,
+        perPage: 10,
+        sort: 'createdAt',
+        order: 'desc',
+      })
+      .expect(200);
+    expect(
+      adminPayments.body.rows.some(
+        (row: { id: string }) => row.id === replacement.body.id,
+      ),
+    ).toBe(true);
+    const confirmed = await admin
+      .patch(`/api/v1/admin/bookings/${booking.body.id}/status`)
+      .send({ status: 'CONFIRMED' })
+      .expect(200);
+    expect(confirmed.body.status).toBe('CONFIRMED');
+    const mismatchRefund = await admin
+      .post(`/api/v1/admin/payments/${deposit.body.id}/refunds`)
+      .send({
+        amountVnd: depositAmount - 1,
+        method: 'BANK_TRANSFER',
+        evidenceReference: 'REF-MISMATCH',
+        reason: 'Hoàn khoản chuyển sai số tiền',
+      })
+      .expect(201);
+    expect(mismatchRefund.body.amountVnd).toBe(depositAmount - 1);
+    const listed = await customer
+      .get(`/api/v1/bookings/${booking.body.id}/payments`)
+      .expect(200);
+    expect(listed.body.remainingVnd).toBe(remainingAmount);
+    await admin
+      .post(`/api/v1/admin/payments/bookings/${booking.body.id}/final`)
+      .send({
+        amountVnd: remainingAmount + 1,
+        method: 'CASH',
+        evidenceReference: 'receipt-over',
+      })
+      .expect(400);
+    const final = await admin
+      .post(`/api/v1/admin/payments/bookings/${booking.body.id}/final`)
+      .send({
+        amountVnd: remainingAmount,
+        method: 'BANK_TRANSFER',
+        evidenceReference: 'BANK-123',
+      })
+      .expect(201);
+    expect(final.body.status).toBe('SUCCEEDED');
+    expect(
+      (
+        await customer
+          .get(`/api/v1/bookings/${booking.body.id}/payments`)
+          .expect(200)
+      ).body.remainingVnd,
+    ).toBe(0);
+
+    const lateStartAt = new Date(`${day}T06:00:00+07:00`).toISOString();
+    const lateBooking = await other
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt: lateStartAt,
+        location: 'Studio',
+        idempotencyKey: `test-${suffix}-late-payment`,
+      })
+      .expect(201);
+    const latePayment = await other
+      .post(`/api/v1/bookings/${lateBooking.body.id}/payments/deposit`)
+      .expect(201);
+    await prisma.shootBooking.update({
+      where: { id: lateBooking.body.id },
+      data: { holdExpiresAt: new Date(Date.now() - 1000) },
+    });
+    await prisma.resourceHold.update({
+      where: { bookingId: lateBooking.body.id },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    await other.get(`/api/v1/bookings/${lateBooking.body.id}`).expect(200);
+    const lateEvent = {
+      eventId: `test-${suffix}-late`,
+      paymentId: latePayment.body.id as string,
+      amountVnd: latePayment.body.amountVnd as number,
+      result: 'SUCCEEDED' as const,
+    };
+    const late = await request(server)
+      .post('/api/v1/payment-webhooks/sandbox')
+      .set('x-lumora-timestamp', timestamp)
+      .set('x-lumora-signature', signSandboxWebhook(timestamp, lateEvent))
+      .send(lateEvent)
+      .expect(201);
+    expect(late.body.paymentStatus).toBe('LATE_PAID');
+    expect(
+      (await other.get(`/api/v1/bookings/${lateBooking.body.id}`).expect(200))
+        .body.status,
+    ).toBe('EXPIRED');
+    await admin
+      .post(`/api/v1/admin/payments/${latePayment.body.id}/refunds`)
+      .send({
+        amountVnd: latePayment.body.amountVnd + 1,
+        method: 'BANK_TRANSFER',
+        evidenceReference: 'REF-OVER',
+        reason: 'Hoàn tiền muộn',
+      })
+      .expect(400);
+    const refund = await admin
+      .post(`/api/v1/admin/payments/${latePayment.body.id}/refunds`)
+      .send({
+        amountVnd: latePayment.body.amountVnd,
+        method: 'BANK_TRANSFER',
+        evidenceReference: 'REF-123',
+        reason: 'Hoàn tiền muộn',
+      })
+      .expect(201);
+    expect(refund.body.amountVnd).toBe(latePayment.body.amountVnd);
+    expect(
+      (
+        await admin
+          .get(`/api/v1/admin/payments/${latePayment.body.id}`)
+          .expect(200)
+      ).body.status,
+    ).toBe('REFUNDED');
+
+    const sandboxBooking = await other
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt: lateStartAt,
+        location: 'Studio',
+        idempotencyKey: `test-${suffix}-sandbox-checkout`,
+      })
+      .expect(201);
+    const failedIntent = await other
+      .post(`/api/v1/bookings/${sandboxBooking.body.id}/payments/deposit`)
+      .expect(201);
+    const failedEvent = {
+      eventId: `test-${suffix}-failed`,
+      paymentId: failedIntent.body.id as string,
+      amountVnd: failedIntent.body.amountVnd as number,
+      result: 'FAILED' as const,
+    };
+    const failed = await request(server)
+      .post('/api/v1/payment-webhooks/sandbox')
+      .set('x-lumora-timestamp', timestamp)
+      .set('x-lumora-signature', signSandboxWebhook(timestamp, failedEvent))
+      .send(failedEvent)
+      .expect(201);
+    expect(failed.body.paymentStatus).toBe('FAILED');
+    expect(
+      (
+        await other
+          .get(`/api/v1/bookings/${sandboxBooking.body.id}`)
+          .expect(200)
+      ).body.status,
+    ).toBe('PENDING_DEPOSIT');
+    const sandboxIntent = await other
+      .post(`/api/v1/bookings/${sandboxBooking.body.id}/payments/deposit`)
+      .expect(201);
+    expect(sandboxIntent.body.id).not.toBe(failedIntent.body.id);
+    const checkoutToken = new URL(
+      sandboxIntent.body.checkoutUrl as string,
+    ).searchParams.get('token');
+    await request(server)
+      .get(`/api/v1/sandbox/payments/${sandboxIntent.body.id}`)
+      .query({ token: checkoutToken })
+      .expect(200);
+    const settled = await request(server)
+      .post(`/api/v1/sandbox/payments/${sandboxIntent.body.id}/complete`)
+      .send({ token: checkoutToken })
+      .expect(201);
+    expect(settled.body.paymentStatus).toBe('SUCCEEDED');
+    expect(
+      (
+        await request(server)
+          .post(`/api/v1/sandbox/payments/${sandboxIntent.body.id}/complete`)
+          .send({ token: checkoutToken })
+          .expect(201)
+      ).body.duplicate,
+    ).toBe(true);
   });
 });
