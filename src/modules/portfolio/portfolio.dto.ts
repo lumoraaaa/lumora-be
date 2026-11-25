@@ -1,6 +1,8 @@
 import { PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsIn,
   IsInt,
   IsOptional,
@@ -37,9 +39,35 @@ export class CreatePortfolioDto {
 
 export class UpdatePortfolioDto extends PartialType(CreatePortfolioDto) {}
 
+export const PORTFOLIO_STATUSES = [
+  'DRAFT',
+  'PENDING_REVIEW',
+  'APPROVED',
+  'REJECTED',
+  'HIDDEN',
+] as const;
+export type PortfolioStatusValue = (typeof PORTFOLIO_STATUSES)[number];
+
 export class PortfolioStatusDto {
-  @IsIn(['DRAFT', 'APPROVED', 'HIDDEN'])
-  status!: 'DRAFT' | 'APPROVED' | 'HIDDEN';
+  @IsIn(['DRAFT', 'APPROVED', 'REJECTED', 'HIDDEN'])
+  status!: 'DRAFT' | 'APPROVED' | 'REJECTED' | 'HIDDEN';
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+}
+
+export class PortfolioCoverDto {
+  @IsOptional()
+  @IsUUID()
+  photoId?: string | null;
+}
+
+export class ReorderPortfolioPhotosDto {
+  @IsArray()
+  @ArrayMaxSize(500)
+  @IsUUID('all', { each: true })
+  photoIds!: string[];
 }
 
 export class PortfolioQueryDto {
@@ -48,8 +76,8 @@ export class PortfolioQueryDto {
   @MaxLength(100)
   q?: string;
   @IsOptional()
-  @IsIn(['DRAFT', 'APPROVED', 'HIDDEN'])
-  status?: 'DRAFT' | 'APPROVED' | 'HIDDEN';
+  @IsIn(PORTFOLIO_STATUSES)
+  status?: PortfolioStatusValue;
   @IsOptional()
   @IsIn(['title', 'status', 'createdAt', 'sortOrder'])
   sort?: 'title' | 'status' | 'createdAt' | 'sortOrder';

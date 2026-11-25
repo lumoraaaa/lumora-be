@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
@@ -15,7 +16,9 @@ import type { AuthUser } from '../auth/auth.types.js';
 import {
   CreatePortfolioDto,
   PortfolioQueryDto,
+  PortfolioCoverDto,
   PortfolioStatusDto,
+  ReorderPortfolioPhotosDto,
   StartPhotoUploadDto,
   UpdatePortfolioDto,
   UpdatePortfolioPhotoDto,
@@ -105,6 +108,24 @@ export abstract class ManagedPortfolioController {
     return this.portfolio.updatePhoto(user, id, photoId, dto);
   }
 
+  @Patch(':id/cover')
+  cover(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PortfolioCoverDto,
+  ) {
+    return this.portfolio.setCover(user, id, dto.photoId ?? null);
+  }
+
+  @Put(':id/photos/order')
+  reorder(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReorderPortfolioPhotosDto,
+  ) {
+    return this.portfolio.reorderPhotos(user, id, dto.photoIds);
+  }
+
   @Delete(':id/photos/:photoId')
   removePhoto(
     @CurrentUser() user: AuthUser,
@@ -128,7 +149,7 @@ export class AdminPortfolioController extends ManagedPortfolioController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: PortfolioStatusDto,
   ) {
-    return this.portfolio.setStatus(user, id, dto.status);
+    return this.portfolio.setStatus(user, id, dto.status, dto.note);
   }
 }
 
@@ -138,5 +159,21 @@ export class AdminPortfolioController extends ManagedPortfolioController {
 export class StaffPortfolioController extends ManagedPortfolioController {
   constructor(portfolio: PortfolioService) {
     super(portfolio);
+  }
+
+  @Post(':id/submit')
+  submit(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.portfolio.submit(user, id);
+  }
+
+  @Post(':id/withdraw')
+  withdraw(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.portfolio.withdraw(user, id);
   }
 }
