@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
@@ -13,6 +14,8 @@ import { CurrentUser, Roles } from '../auth/auth.decorators.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import {
   CreatePhotographerDto,
+  EquipmentDto,
+  UpdateEquipmentDto,
   SetPhotographerStatusDto,
   UpdatePhotographerDto,
 } from './staff.dto.js';
@@ -61,6 +64,11 @@ export class AdminPhotographersController {
     return this.staff.setStatus(id, dto);
   }
 
+  @Get(':id/stats')
+  stats(@Param('id', ParseUUIDPipe) id: string) {
+    return this.staff.stats(id);
+  }
+
   @Post(':id/resend-invite')
   resendInvite(@Param('id', ParseUUIDPipe) id: string) {
     return this.staff.resendInvite(id);
@@ -84,5 +92,32 @@ export class PhotographerProfileController {
     @Body() dto: UpdatePhotographerDto,
   ) {
     return this.staff.updateMine(user.id, dto);
+  }
+
+  @Get('stats')
+  stats(@CurrentUser() user: AuthUser) {
+    return this.staff.myStats(user.id);
+  }
+
+  @Post('equipment')
+  addEquipment(@CurrentUser() user: AuthUser, @Body() dto: EquipmentDto) {
+    return this.staff.addEquipment(user.id, dto);
+  }
+
+  @Patch('equipment/:id')
+  updateEquipment(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateEquipmentDto,
+  ) {
+    return this.staff.updateEquipment(user.id, id, dto);
+  }
+
+  @Delete('equipment/:id')
+  removeEquipment(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.staff.removeEquipment(user.id, id);
   }
 }

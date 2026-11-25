@@ -10,11 +10,22 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import type { AdminTableQueryDto } from '../admin-table.dto.js';
 import type {
   CreatePhotographerDto,
+  EquipmentDto,
+  UpdateEquipmentDto,
   UpdatePhotographerDto,
   SetPhotographerStatusDto,
 } from './staff.dto.js';
+import { photographerStats } from '../shoots/photographer-stats.js';
 
-const includeUser = {
+const clean = (values?: string[]) =>
+  values === undefined
+    ? undefined
+    : [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+
+const includeProfile = {
+  equipment: {
+    orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+  },
   user: {
     select: {
       id: true,
@@ -24,7 +35,7 @@ const includeUser = {
       createdAt: true,
     },
   },
-} as const;
+} satisfies Prisma.PhotographerProfileInclude;
 
 @Injectable()
 export class StaffService {
@@ -35,7 +46,7 @@ export class StaffService {
 
   list() {
     return this.prisma.photographerProfile.findMany({
-      include: includeUser,
+      include: includeProfile,
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -73,7 +84,7 @@ export class StaffService {
     const [rows, total] = await Promise.all([
       this.prisma.photographerProfile.findMany({
         where,
-        include: includeUser,
+        include: includeProfile,
         orderBy: [orderBy, { id: 'asc' }],
         skip: (query.page - 1) * query.perPage,
         take: query.perPage,
@@ -86,7 +97,7 @@ export class StaffService {
   async getById(id: string) {
     const profile = await this.prisma.photographerProfile.findUnique({
       where: { id },
-      include: includeUser,
+      include: includeProfile,
     });
     if (!profile) throw new NotFoundException('Photographer not found');
     return profile;
@@ -95,7 +106,7 @@ export class StaffService {
   async getMine(userId: string) {
     const profile = await this.prisma.photographerProfile.findUnique({
       where: { userId },
-      include: includeUser,
+      include: includeProfile,
     });
     if (!profile) throw new NotFoundException('Photographer profile not found');
     return profile;
@@ -121,7 +132,7 @@ export class StaffService {
             styles: dto.styles ?? [],
             experienceYears: dto.experienceYears ?? 0,
           },
-          include: includeUser,
+          include: includeProfile,
         });
       });
       await this.auth.sendStaffInvite(profile.userId, email);
@@ -146,11 +157,15 @@ export class StaffService {
       data: {
         displayName: dto.displayName?.trim(),
         bio: dto.bio,
-        styles: dto.styles,
+        styles: clean(dto.styles),
         experienceYears: dto.experienceYears,
         isAvailable: dto.isAvailable,
+        headline: dto.headline?.trim(),
+        specialties: clean(dto.specialties),
+        serviceAreas: clean(dto.serviceAreas),
+        maxShootsPerDay: dto.maxShootsPerDay,
       },
-      include: includeUser,
+      include: includeProfile,
     });
   }
 
@@ -178,5 +193,54 @@ export class StaffService {
       throw new BadRequestException('Invite has already been accepted');
     await this.auth.sendStaffInvite(profile.userId, profile.user.email);
     return { ok: true };
+  }
+
+  async stats(profileId: string) {
+    await this.getById(profileId);
+    return photographerStats(this.prisma, profileId);
+  }
+
+  async myStats(userId: string) {
+    const profile = await this.getMine(userId);
+    return photographerStats(this.prisma, profile.id);
+  }
+
+  async addEquipment(userId: string, dto: EquipmentDto) {
+    const profile = await this.getMine(userId);
+    if (profile.equipment.length >= 40)
+      throw new BadRequestException('Tối đa 40 thiết bị.');
+    await this.prisma.photographerEquipment.create({
+      data: {
+        photographerId: profile.id,
+        category: dto.category,
+        name: dto.name.trim(),
+        notes: dto.notes?.trim() || null,
+        sortOrder: profile.equipment.length,
+      },
+    });
+    return this.getMine(userId);
+  }
+
+  async updateEquipment(userId: string, id: string, dto: UpdateEquipmentDto) {
+    const profile = await this.getMine(userId);
+    const result = await this.prisma.photographerEquipment.updateMany({
+      where: { id, photographerId: profile.id },
+      data: {
+        category: dto.category,
+        name: dto.name?.trim(),
+        notes: dto.notes === undefined ? undefined : dto.notes.trim() || null,
+      },
+    });
+    if (!result.count) throw new NotFoundException('Không tìm thấy thiết bị.');
+    return this.getMine(userId);
+  }
+
+  async removeEquipment(userId: string, id: string) {
+    const profile = await this.getMine(userId);
+    const result = await this.prisma.photographerEquipment.deleteMany({
+      where: { id, photographerId: profile.id },
+    });
+    if (!result.count) throw new NotFoundException('Không tìm thấy thiết bị.');
+    return this.getMine(userId);
   }
 }
