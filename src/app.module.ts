@@ -15,6 +15,7 @@ import { PaymentsModule } from './modules/payments/payments.module.js';
 import { MailModule } from './modules/mail/mail.module.js';
 import { NotificationsModule } from './modules/notifications/notifications.module.js';
 import { WorkspaceModule } from './modules/workspace/workspace.module.js';
+import { CustomersModule } from './modules/customers/customers.module.js';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { WorkspaceModule } from './modules/workspace/workspace.module.js';
     BookingsModule,
     PaymentsModule,
     WorkspaceModule,
+    CustomersModule,
   ],
 })
 export class AppModule {}

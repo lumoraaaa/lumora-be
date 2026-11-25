@@ -183,6 +183,8 @@ model User {
   passwordHash     String?
   name             String
   phone            String?
+  /// Admin-only labels used to segment customers (e.g. VIP, doanh nghiệp).
+  customerTags     String[]             @default([])
   role             UserRole             @default(CUSTOMER)
   status           UserStatus           @default(ACTIVE)
   sessions         AuthSession[]
@@ -196,6 +198,8 @@ model User {
   notifications    Notification[]
   shootMessages    ShootMessage[]
   shootActivities  ShootActivity[]
+  customerNotes    CustomerNote[]       @relation("CustomerNotes")
+  authoredNotes    CustomerNote[]       @relation("CustomerNoteAuthor")
   createdAt        DateTime             @default(now())
   updatedAt        DateTime             @updatedAt
 
@@ -741,3 +745,17 @@ model ShootPhoto {
   @@index([bookingId, status, kind])
 }
 
+/// Internal CRM note about a customer; never shown to the customer.
+model CustomerNote {
+  id         String   @id @default(uuid()) @db.Uuid
+  customerId String   @db.Uuid
+  customer   User     @relation("CustomerNotes", fields: [customerId], references: [id], onDelete: Cascade)
+  authorId   String?  @db.Uuid
+  author     User?    @relation("CustomerNoteAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  body       String
+  pinned     Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([customerId, pinned, createdAt])
+}
