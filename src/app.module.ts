@@ -12,11 +12,15 @@ import { ShootsModule } from './modules/shoots/shoots.module.js';
 import { AvailabilityModule } from './modules/availability/availability.module.js';
 import { BookingsModule } from './modules/bookings/bookings.module.js';
 import { PaymentsModule } from './modules/payments/payments.module.js';
+import { MailModule } from './modules/mail/mail.module.js';
+import { NotificationsModule } from './modules/notifications/notifications.module.js';
 
 @Module({
   imports: [
     DatabaseModule,
     RedisModule,
+    MailModule,
+    NotificationsModule,
     AuthModule,
     HealthModule,
     StaffModule,
