@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -31,6 +31,7 @@ export class ReplaceWeeklyHoursDto {
 }
 
 export class CreateTimeBlockDto {
+  @IsOptional() @IsIn(['PERSONAL', 'DAY_OFF']) kind?: 'PERSONAL' | 'DAY_OFF';
   @IsISO8601() startAt!: string;
   @IsISO8601() endAt!: string;
   @IsOptional() @IsString() @MaxLength(300) reason?: string;
@@ -86,29 +87,56 @@ export class RevisionDto {
   @IsString() @MinLength(2) @MaxLength(2000) note!: string;
 }
 
+const SHOOT_STATUSES = [
+  'PENDING_DEPOSIT',
+  'DEPOSIT_PAID',
+  'CONFIRMED',
+  'ASSIGNED',
+  'IN_PROGRESS',
+  'SHOT',
+  'PHOTO_SELECTION',
+  'EDITING',
+  'DELIVERED',
+  'COMPLETED',
+  'EXPIRED',
+  'RESCHEDULE_REQUESTED',
+  'CANCELLED',
+] as const;
+
+export class ScheduleQueryDto {
+  @IsOptional() @IsISO8601() from?: string;
+  @IsOptional() @IsISO8601() to?: string;
+}
+
 export class ShootQueryDto {
   @IsOptional() @IsString() @MaxLength(100) q?: string;
+  /** Comma separated statuses, e.g. `SHOT,EDITING`. */
   @IsOptional()
-  @IsIn([
-    'PENDING_DEPOSIT',
-    'DEPOSIT_PAID',
-    'CONFIRMED',
-    'ASSIGNED',
-    'IN_PROGRESS',
-    'SHOT',
-    'PHOTO_SELECTION',
-    'EDITING',
-    'DELIVERED',
-    'COMPLETED',
-    'EXPIRED',
-    'RESCHEDULE_REQUESTED',
-    'CANCELLED',
-  ])
-  status?: string;
+  @Transform(({ value }) =>
+    typeof value === 'string'
+      ? value
+          .split(',')
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : value,
+  )
+  @IsArray()
+  @ArrayMaxSize(13)
+  @IsIn(SHOOT_STATUSES, { each: true })
+  statuses?: string[];
+  @IsOptional() @IsISO8601() from?: string;
+  @IsOptional() @IsISO8601() to?: string;
+  @IsOptional() @IsIn(['dueSoon', 'overdue']) deadline?: 'dueSoon' | 'overdue';
+  @IsOptional() @IsIn(SHOOT_STATUSES) status?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page = 1;
-  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) perPage = 10;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) perPage = 10;
   @IsOptional()
-  @IsIn(['startAt', 'createdAt', 'customerName', 'location'])
-  sort: 'startAt' | 'createdAt' | 'customerName' | 'location' = 'startAt';
+  @IsIn(['startAt', 'createdAt', 'customerName', 'location', 'deliveryDueAt'])
+  sort:
+    | 'startAt'
+    | 'createdAt'
+    | 'customerName'
+    | 'location'
+    | 'deliveryDueAt' = 'startAt';
   @IsOptional() @IsIn(['asc', 'desc']) order: 'asc' | 'desc' = 'asc';
 }

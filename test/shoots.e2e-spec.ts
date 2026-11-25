@@ -163,7 +163,7 @@ describe('Photographer workspace (e2e)', () => {
     await a
       .post('/api/v1/staff/schedule/blocks')
       .send({ startAt: start.toISOString(), endAt: end.toISOString() })
-      .expect(400);
+      .expect(409);
     const list = await a.get('/api/v1/staff/bookings').expect(200);
     expect(
       list.body.rows.some((row: { id: string }) => row.id === bookingId),
@@ -176,6 +176,18 @@ describe('Photographer workspace (e2e)', () => {
       .patch(`/api/v1/staff/bookings/${bookingId}/status`)
       .send({ status: 'DELIVERED' })
       .expect(400);
+    await a
+      .patch(`/api/v1/staff/bookings/${bookingId}/status`)
+      .send({ status: 'IN_PROGRESS' })
+      .expect(400);
+    // The shoot day arrives: work can only start close to the appointment.
+    await prisma.shootBooking.update({
+      where: { id: bookingId },
+      data: {
+        startAt: new Date(Date.now() + 30 * 60000),
+        endAt: new Date(Date.now() + 150 * 60000),
+      },
+    });
     for (const status of ['IN_PROGRESS', 'SHOT', 'EDITING'])
       await a
         .patch(`/api/v1/staff/bookings/${bookingId}/status`)

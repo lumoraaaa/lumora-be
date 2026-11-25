@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DEFAULT_CHECKLIST } from '../src/modules/workspace/checklist-template.js';
 
 if (process.env.NODE_ENV === 'production')
   throw new Error('Shoot demo seed is for local development only.');
@@ -21,6 +22,13 @@ const storage = new S3Client({
 });
 const bucket = process.env.S3_BUCKET ?? 'lumora-portfolio';
 const samples = [
+  {
+    customerName: 'Demo · Lookbook Lam Linh',
+    location: 'Quận 1, TP. Hồ Chí Minh',
+    dayOffset: 0,
+    status: 'ASSIGNED' as const,
+    asset: null,
+  },
   {
     customerName: 'Demo · Gia đình Minh Anh',
     location: 'Lumora Studio, TP. Hồ Chí Minh',
@@ -92,6 +100,14 @@ async function main() {
         startAt: start,
         endAt: end,
         status: sample.status,
+        brief:
+          'Phong cách tự nhiên, tông ấm. Ưu tiên khoảnh khắc gia đình tương tác, tránh tạo dáng cứng.',
+        deliveryDaysSnapshot: 7,
+        deliveryDueAt: new Date(start.getTime() + 7 * 86400000),
+        ...(sample.status === 'DELIVERED'
+          ? { deliveredAt: new Date(start.getTime() + 3 * 86400000) }
+          : {}),
+        checklist: { create: DEFAULT_CHECKLIST },
         history: { create: { actorId: admin.id, toStatus: sample.status } },
       },
     });

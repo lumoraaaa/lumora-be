@@ -16,6 +16,8 @@ import {
   parseStudioHours,
 } from '../availability/availability.service.js';
 import { readTiers } from './cancellation-policy.js';
+import { shootsOnDay } from '../shoots/photographer-stats.js';
+import { DEFAULT_CHECKLIST } from '../workspace/checklist-template.js';
 import type {
   CreateBookingDto,
   CustomerBookingQueryDto,
@@ -76,6 +78,11 @@ export const bookingSelect = {
   startAt: true,
   endAt: true,
   holdExpiresAt: true,
+  deliveryDueAt: true,
+  deliveredAt: true,
+  selectionSubmittedAt: true,
+  customerApprovedAt: true,
+  photographer: { select: { displayName: true } },
   addOns: {
     select: {
       id: true,
@@ -360,6 +367,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
           },
           select: {
             id: true,
+            maxShootsPerDay: true,
             weeklyHours: {
               where: { weekday: local.weekday },
               select: { startMinute: true, endMinute: true },
@@ -409,6 +417,12 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
             select: { id: true },
           });
           if (blocked || shoot || hold) continue;
+          if (
+            (await shootsOnDay(tx, profile.id, startAt, [
+              ...BLOCKING_STATUSES,
+            ])) >= profile.maxShootsPerDay
+          )
+            continue;
           const expiresAt = new Date(Date.now() + HOLD_MINUTES * MINUTE);
           return tx.shootBooking.create({
             data: {
@@ -440,6 +454,11 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
                 })),
               },
               durationSnapshotMinutes: servicePackage.durationMinutes,
+              deliveryDaysSnapshot: servicePackage.deliveryDays,
+              deliveryDueAt: new Date(
+                startAt.getTime() + servicePackage.deliveryDays * 1440 * MINUTE,
+              ),
+              checklist: { create: DEFAULT_CHECKLIST },
               deliveredPhotoSnapshotCount: servicePackage.deliveredPhotoCount,
               editedPhotoSnapshotCount: servicePackage.editedPhotoCount,
               depositPercentSnapshot: servicePackage.depositPercent,
@@ -677,6 +696,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
           },
           select: {
             id: true,
+            maxShootsPerDay: true,
             weeklyHours: {
               where: { weekday: local.weekday },
               select: { startMinute: true, endMinute: true },
@@ -736,6 +756,16 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
             select: { id: true },
           });
           if (blocked || shoot || hold) continue;
+          if (
+            (await shootsOnDay(
+              tx,
+              profile.id,
+              startAt,
+              [...BLOCKING_STATUSES],
+              id,
+            )) >= profile.maxShootsPerDay
+          )
+            continue;
           chosenPhotographerId = profile.id;
           break;
         }
@@ -768,6 +798,12 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
           data: {
             startAt,
             endAt,
+            deliveryDueAt: new Date(
+              startAt.getTime() +
+                (booking.deliveryDaysSnapshot ?? 7) * 1440 * MINUTE,
+            ),
+            dueSoonNotifiedAt: null,
+            overdueNotifiedAt: null,
             photographerId: chosenPhotographerId,
             status: request.previousStatus,
           },

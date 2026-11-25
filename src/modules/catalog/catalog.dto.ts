@@ -81,6 +81,11 @@ export class CreatePackageDto {
   @Max(100)
   depositPercent!: number;
   @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(90)
+  deliveryDays?: number;
+  @IsOptional()
   @IsArray()
   @ArrayMaxSize(20)
   @IsString({ each: true })

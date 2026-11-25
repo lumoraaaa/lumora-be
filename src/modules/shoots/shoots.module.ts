@@ -11,5 +11,6 @@ import { ShootsService } from './shoots.service.js';
   imports: [BookingsModule],
   controllers: [AdminShootsController, StaffShootsController],
   providers: [ShootsService, PortfolioStorageService],
+  exports: [ShootsService],
 })
 export class ShootsModule {}

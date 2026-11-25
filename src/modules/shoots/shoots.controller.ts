@@ -18,6 +18,7 @@ import {
   ReassignPhotographerDto,
   ReplaceWeeklyHoursDto,
   RevisionDto,
+  ScheduleQueryDto,
   ShootPhotoUploadDto,
   ShootQueryDto,
   ShootStatusDto,
@@ -33,8 +34,11 @@ export class StaffShootsController {
   @Get('dashboard') dashboard(@CurrentUser() user: AuthUser) {
     return this.shoots.dashboard(user);
   }
-  @Get('schedule') schedule(@CurrentUser() user: AuthUser) {
-    return this.shoots.schedule(user);
+  @Get('schedule') schedule(
+    @CurrentUser() user: AuthUser,
+    @Query() query: ScheduleQueryDto,
+  ) {
+    return this.shoots.schedule(user, query);
   }
   @Patch('schedule/weekly') weekly(
     @CurrentUser() user: AuthUser,
@@ -155,12 +159,14 @@ export class AdminShootsController {
   ) {
     return this.shoots.photoUrl(user, id, photoId);
   }
-  @Post(':id/photos/:photoId/revision') revision(
+  @Post(':id/photos/:photoId/revision') async revision(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Param('photoId', ParseUUIDPipe) photoId: string,
     @Body() dto: RevisionDto,
   ) {
-    return this.shoots.requestRevision(user, id, photoId, dto.note);
+    await this.shoots.get(user, id);
+    await this.shoots.requestRevision(user, id, photoId, dto.note);
+    return this.shoots.get(user, id);
   }
 }

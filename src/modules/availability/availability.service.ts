@@ -33,6 +33,9 @@ type PhotographerSchedule = {
   timeBlocks: Interval[];
   shoots: Interval[];
   holds?: Interval[];
+  /** Daily shoot cap and how many shoots the photographer already has that day. */
+  maxShootsPerDay?: number;
+  shootsToday?: number;
 };
 
 export function bufferedInterval(
@@ -94,6 +97,8 @@ export function calculateAvailableSlots(input: {
     const proposedHold = bufferedInterval(startAt, endAt, bufferMinutes);
     const availablePhotographers = photographers.filter(
       (person) =>
+        (person.maxShootsPerDay === undefined ||
+          (person.shootsToday ?? 0) < person.maxShootsPerDay) &&
         person.weeklyHours.some(
           (shift) =>
             shift.startMinute <= startMinute &&
@@ -159,6 +164,7 @@ export class AvailabilityService {
         },
         select: {
           id: true,
+          maxShootsPerDay: true,
           weeklyHours: {
             where: { weekday },
             select: { startMinute: true, endMinute: true },
@@ -216,6 +222,29 @@ export class AvailabilityService {
       },
       select: { resourceKey: true, startAt: true, endAt: true },
     });
+    const daily = await this.prisma.shootBooking.groupBy({
+      by: ['photographerId'],
+      where: {
+        photographerId: { in: photographers.map((person) => person.id) },
+        startAt: { gte: dayStartUtc, lt: dayEndUtc },
+        OR: [
+          {
+            status: {
+              in: [
+                ...RESERVED_STATUSES,
+                'PHOTO_SELECTION',
+                'RESCHEDULE_REQUESTED',
+              ],
+            },
+          },
+          { status: 'PENDING_DEPOSIT', holdExpiresAt: { gt: now } },
+        ],
+      },
+      _count: { _all: true },
+    });
+    const dailyCount = new Map(
+      daily.map((row) => [row.photographerId, row._count._all]),
+    );
     const holdsByResource = new Map<string, Interval[]>();
     for (const hold of holds) {
       const list = holdsByResource.get(hold.resourceKey) ?? [];
@@ -242,6 +271,7 @@ export class AvailabilityService {
         photographers: photographers.map((person) => ({
           ...person,
           holds: holdsByResource.get(`PHOTOGRAPHER:${person.id}`) ?? [],
+          shootsToday: dailyCount.get(person.id) ?? 0,
         })),
         now,
       }),
