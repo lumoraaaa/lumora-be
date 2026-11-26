@@ -102,7 +102,11 @@ export class NotificationsService {
     }
     if (!input.email) return;
     const users = await this.prisma.user.findMany({
-      where: { id: { in: rows.map((row) => row.userId) }, status: 'ACTIVE' },
+      where: {
+        id: { in: rows.map((row) => row.userId) },
+        status: 'ACTIVE',
+        emailNotifications: true,
+      },
       select: { id: true, email: true },
     });
     const base = env.APP_URL.replace(/\/$/, '');
