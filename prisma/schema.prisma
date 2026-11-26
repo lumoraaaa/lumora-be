@@ -95,6 +95,11 @@ enum ArticleAssetStatus {
   READY
 }
 
+enum MediaAssetStatus {
+  PENDING
+  READY
+}
+
 enum ShootStatus {
   PENDING_DEPOSIT
   DEPOSIT_PAID
@@ -178,32 +183,33 @@ enum ShootPhotoStatus {
 }
 
 model User {
-  id               String               @id @default(uuid()) @db.Uuid
-  email            String               @unique
-  passwordHash     String?
-  name             String
-  phone            String?
+  id                 String               @id @default(uuid()) @db.Uuid
+  email              String               @unique
+  passwordHash       String?
+  name               String
+  phone              String?
   /// Admin-only labels used to segment customers (e.g. VIP, doanh nghiệp).
-  customerTags     String[]             @default([])
+  customerTags       String[]             @default([])
   /// Customer preference for non-essential notification emails.
-  emailNotifications Boolean            @default(true)
-  role             UserRole             @default(CUSTOMER)
-  status           UserStatus           @default(ACTIVE)
-  sessions         AuthSession[]
-  tokens           AuthToken[]
-  photographer     PhotographerProfile?
-  articles         Article[]
-  createdShoots    ShootBooking[]       @relation("ShootCreator")
-  customerBookings ShootBooking[]       @relation("CustomerBookings")
-  recordedPayments Payment[]            @relation("PaymentRecorder")
-  recordedRefunds  Refund[]             @relation("RefundRecorder")
-  notifications    Notification[]
-  shootMessages    ShootMessage[]
-  shootActivities  ShootActivity[]
-  customerNotes    CustomerNote[]       @relation("CustomerNotes")
-  authoredNotes    CustomerNote[]       @relation("CustomerNoteAuthor")
-  createdAt        DateTime             @default(now())
-  updatedAt        DateTime             @updatedAt
+  emailNotifications Boolean              @default(true)
+  role               UserRole             @default(CUSTOMER)
+  status             UserStatus           @default(ACTIVE)
+  sessions           AuthSession[]
+  tokens             AuthToken[]
+  photographer       PhotographerProfile?
+  articles           Article[]
+  createdShoots      ShootBooking[]       @relation("ShootCreator")
+  customerBookings   ShootBooking[]       @relation("CustomerBookings")
+  recordedPayments   Payment[]            @relation("PaymentRecorder")
+  recordedRefunds    Refund[]             @relation("RefundRecorder")
+  notifications      Notification[]
+  shootMessages      ShootMessage[]
+  shootActivities    ShootActivity[]
+  customerNotes      CustomerNote[]       @relation("CustomerNotes")
+  authoredNotes      CustomerNote[]       @relation("CustomerNoteAuthor")
+  mediaAssets        MediaAsset[]
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
 
   @@index([role, status])
 }
@@ -240,6 +246,25 @@ model ArticleAsset {
   createdAt       DateTime           @default(now())
 
   @@index([articleId, status])
+}
+
+model MediaAsset {
+  id              String           @id @default(uuid()) @db.Uuid
+  ownerUserId     String           @db.Uuid
+  owner           User             @relation(fields: [ownerUserId], references: [id], onDelete: Restrict)
+  objectKey       String           @unique
+  originalName    String
+  title           String
+  alt             String?
+  contentType     String
+  sizeBytes       Int
+  status          MediaAssetStatus @default(PENDING)
+  uploadExpiresAt DateTime
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([ownerUserId, status, createdAt])
+  @@index([status, createdAt])
 }
 
 model AuthSession {
@@ -386,7 +411,7 @@ model ServicePackage {
   deliveredPhotoCount Int
   editedPhotoCount    Int
   depositPercent      Int
-  deliveryDays        Int                 @default(7)
+  deliveryDays        Int             @default(7)
   styleTags           String[]        @default([])
   coverImageUrl       String?
   status              PackageStatus   @default(DRAFT)
@@ -523,16 +548,16 @@ model ShootBooking {
 }
 
 model ShootChecklistItem {
-  id         String       @id @default(uuid()) @db.Uuid
-  bookingId  String       @db.Uuid
-  booking    ShootBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
-  title      String
-  stage      String       @default("PREPARE")
-  isDone     Boolean      @default(false)
-  doneAt     DateTime?
-  doneById   String?      @db.Uuid
-  sortOrder  Int          @default(0)
-  createdAt  DateTime     @default(now())
+  id        String       @id @default(uuid()) @db.Uuid
+  bookingId String       @db.Uuid
+  booking   ShootBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  title     String
+  stage     String       @default("PREPARE")
+  isDone    Boolean      @default(false)
+  doneAt    DateTime?
+  doneById  String?      @db.Uuid
+  sortOrder Int          @default(0)
+  createdAt DateTime     @default(now())
 
   @@index([bookingId, sortOrder])
 }
@@ -599,9 +624,9 @@ model Payment {
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
 
+  @@unique([method, evidenceReference])
   @@index([bookingId, kind, status])
   @@index([status, createdAt])
-  @@unique([method, evidenceReference])
 }
 
 model PaymentTransaction {
@@ -637,9 +662,9 @@ model Refund {
   createdAt              DateTime          @default(now())
   updatedAt              DateTime          @updatedAt
 
+  @@unique([method, evidenceReference])
   @@index([paymentId, createdAt])
   @@index([status, createdAt])
-  @@unique([method, evidenceReference])
 }
 
 model BankTransaction {

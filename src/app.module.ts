@@ -17,6 +17,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { WorkspaceModule } from './modules/workspace/workspace.module.js';
 import { CustomersModule } from './modules/customers/customers.module.js';
 import { AccountModule } from './modules/account/account.module.js';
+import { MediaModule } from './modules/media/media.module.js';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { AccountModule } from './modules/account/account.module.js';
     WorkspaceModule,
     CustomersModule,
     AccountModule,
+    MediaModule,
   ],
 })
 export class AppModule {}
