@@ -9,7 +9,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import type { AuthUser } from '../auth/auth.types.js';
-import type { ShootStatus } from '../../generated/prisma/client.js';
+import type { Prisma, ShootStatus } from '../../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import {
   bufferedInterval,
@@ -24,6 +24,24 @@ import type {
   DecideRescheduleDto,
   RequestRescheduleDto,
 } from './bookings.dto.js';
+
+/** Customer-facing groups of booking statuses (tabs in the account area). */
+export const customerBookingGroups: Record<
+  'upcoming' | 'production' | 'done' | 'closed',
+  ShootStatus[]
+> = {
+  upcoming: [
+    'PENDING_DEPOSIT',
+    'DEPOSIT_PAID',
+    'ASSIGNED',
+    'CONFIRMED',
+    'RESCHEDULE_REQUESTED',
+    'IN_PROGRESS',
+  ],
+  production: ['SHOT', 'PHOTO_SELECTION', 'EDITING', 'DELIVERED'],
+  done: ['COMPLETED'],
+  closed: ['CANCELLED', 'EXPIRED'],
+};
 
 const MINUTE = 60_000;
 const HOLD_MINUTES = 15;
@@ -504,12 +522,30 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
 
   async list(user: AuthUser, query: CustomerBookingQueryDto) {
     await this.expireDue();
-    const where = { customerId: user.id };
+    const q = query.q?.trim();
+    const where: Prisma.ShootBookingWhereInput = {
+      customerId: user.id,
+      ...(query.group
+        ? { status: { in: customerBookingGroups[query.group] } }
+        : {}),
+      ...(q
+        ? {
+            OR: [
+              { code: { contains: q, mode: 'insensitive' } },
+              { packageNameSnapshot: { contains: q, mode: 'insensitive' } },
+              { location: { contains: q, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
     const [rows, total] = await Promise.all([
       this.prisma.shootBooking.findMany({
         where,
         select: bookingSelect,
-        orderBy: { createdAt: 'desc' },
+        orderBy:
+          query.group === 'upcoming'
+            ? [{ startAt: 'asc' }, { id: 'asc' }]
+            : [{ startAt: 'desc' }, { id: 'asc' }],
         skip: (query.page - 1) * query.perPage,
         take: query.perPage,
       }),

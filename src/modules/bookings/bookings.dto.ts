@@ -44,7 +44,23 @@ export class CreateBookingDto {
   idempotencyKey!: string;
 }
 
+export const CUSTOMER_BOOKING_GROUPS = [
+  'upcoming',
+  'production',
+  'done',
+  'closed',
+] as const;
+
 export class CustomerBookingQueryDto {
+  @IsOptional()
+  @IsIn(CUSTOMER_BOOKING_GROUPS)
+  group?: (typeof CUSTOMER_BOOKING_GROUPS)[number];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  q?: string;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()
