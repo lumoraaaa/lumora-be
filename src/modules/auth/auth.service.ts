@@ -46,7 +46,11 @@ export class AuthService {
     private readonly mail: MailService,
   ) {}
 
-  async register(dto: RegisterDto, response: Response): Promise<AuthUser> {
+  async register(
+    dto: RegisterDto,
+    response: Response,
+    request?: Request,
+  ): Promise<AuthUser> {
     const email = dto.email.trim().toLowerCase();
     try {
       const user = await this.prisma.user.create({
@@ -56,7 +60,7 @@ export class AuthService {
           passwordHash: await hashPassword(dto.password),
         },
       });
-      await this.issueSession(user, response);
+      await this.issueSession(user, response, request);
       return publicUser(user);
     } catch (error) {
       if (this.isUniqueViolation(error))
@@ -65,7 +69,11 @@ export class AuthService {
     }
   }
 
-  async login(dto: LoginDto, response: Response): Promise<AuthUser> {
+  async login(
+    dto: LoginDto,
+    response: Response,
+    request?: Request,
+  ): Promise<AuthUser> {
     const user = await this.prisma.user.findUnique({
       where: { email: dto.email.trim().toLowerCase() },
     });
@@ -77,7 +85,7 @@ export class AuthService {
     ) {
       throw new UnauthorizedException('Invalid credentials');
     }
-    await this.issueSession(user, response);
+    await this.issueSession(user, response, request);
     return publicUser(user);
   }
 
@@ -227,12 +235,18 @@ export class AuthService {
     return token;
   }
 
-  private async issueSession(user: User, response: Response): Promise<void> {
+  private async issueSession(
+    user: User,
+    response: Response,
+    request?: Request,
+  ): Promise<void> {
     const token = newToken();
     const session = await this.prisma.authSession.create({
       data: {
         userId: user.id,
         tokenHash: digest(token),
+        userAgent: request?.headers['user-agent']?.slice(0, 300) ?? null,
+        ipAddress: request?.ip?.slice(0, 64) ?? null,
         expiresAt: new Date(Date.now() + REFRESH_AGE_MS),
       },
     });

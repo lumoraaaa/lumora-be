@@ -14,6 +14,6 @@ import { AuthRateLimitService } from './auth-rate-limit.service.js';
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],
-  exports: [AuthService],
+  exports: [AuthService, AuthRateLimitService],
 })
 export class AuthModule {}

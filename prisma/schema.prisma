@@ -185,6 +185,8 @@ model User {
   phone            String?
   /// Admin-only labels used to segment customers (e.g. VIP, doanh nghiệp).
   customerTags     String[]             @default([])
+  /// Customer preference for non-essential notification emails.
+  emailNotifications Boolean            @default(true)
   role             UserRole             @default(CUSTOMER)
   status           UserStatus           @default(ACTIVE)
   sessions         AuthSession[]
@@ -245,6 +247,9 @@ model AuthSession {
   userId    String    @db.Uuid
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   tokenHash String    @unique
+  /// Device shown in the account's session list (truncated User-Agent).
+  userAgent String?
+  ipAddress String?
   expiresAt DateTime
   revokedAt DateTime?
   createdAt DateTime  @default(now())

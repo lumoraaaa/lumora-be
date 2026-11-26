@@ -36,7 +36,7 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ): Promise<AuthUser> {
     await this.rate.check(request, 'register', 5, 3600);
-    return this.auth.register(dto, response);
+    return this.auth.register(dto, response, request);
   }
 
   @Public()
@@ -48,7 +48,7 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ): Promise<AuthUser> {
     await this.rate.check(request, 'login', 10, 900);
-    return this.auth.login(dto, response);
+    return this.auth.login(dto, response, request);
   }
 
   @Public()

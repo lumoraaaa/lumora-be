@@ -5,4 +5,6 @@ export interface AuthUser {
   email: string;
   name: string;
   role: UserRole;
+  /** Session behind the current request; absent outside authenticated requests. */
+  sessionId?: string;
 }
