@@ -15,7 +15,6 @@ import {
   bufferedInterval,
   parseStudioHours,
 } from '../availability/availability.service.js';
-import { readTiers } from './cancellation-policy.js';
 import { shootsOnDay } from '../shoots/photographer-stats.js';
 import { DEFAULT_CHECKLIST } from '../workspace/checklist-template.js';
 import type {
@@ -441,7 +440,6 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
             ])) >= profile.maxShootsPerDay
           )
             continue;
-          const expiresAt = new Date(Date.now() + HOLD_MINUTES * MINUTE);
           return tx.shootBooking.create({
             data: {
               code: `LM-${randomBytes(6).toString('hex').toUpperCase()}`,
@@ -457,13 +455,11 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
               note,
               startAt,
               endAt,
-              status: 'PENDING_DEPOSIT',
+              status: 'CONFIRMED',
               packageNameSnapshot: servicePackage.name,
               basePriceSnapshotVnd: servicePackage.priceVnd,
               priceSnapshotVnd: totalPriceVnd,
-              depositSnapshotVnd: Math.round(
-                (totalPriceVnd * servicePackage.depositPercent) / 100,
-              ),
+              depositSnapshotVnd: 0,
               addOns: {
                 create: addOns.map((addOn) => ({
                   addOnId: addOn.id,
@@ -479,24 +475,17 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
               checklist: { create: DEFAULT_CHECKLIST },
               deliveredPhotoSnapshotCount: servicePackage.deliveredPhotoCount,
               editedPhotoSnapshotCount: servicePackage.editedPhotoCount,
-              depositPercentSnapshot: servicePackage.depositPercent,
+              depositPercentSnapshot: 0,
               bookingBufferSnapshotMinutes: bufferMinutes,
-              depositPolicySnapshot: studio?.depositPolicy,
+              depositPolicySnapshot: null,
               reschedulePolicySnapshot: studio?.reschedulePolicy,
               rescheduleCutoffHoursSnapshot: studio?.rescheduleCutoffHours ?? 0,
-              cancellationPolicySnapshot: studio?.cancellationPolicy,
-              cancellationTiersSnapshot: readTiers(studio?.cancellationTiers),
-              holdExpiresAt: expiresAt,
+              cancellationPolicySnapshot:
+                'Hủy trước buổi chụp không phát sinh phí thanh toán.',
+              cancellationTiersSnapshot: [],
+              holdExpiresAt: null,
               history: {
-                create: { actorId: user.id, toStatus: 'PENDING_DEPOSIT' },
-              },
-              hold: {
-                create: {
-                  resourceKey: `PHOTOGRAPHER:${profile.id}`,
-                  startAt: holdInterval.startAt,
-                  endAt: holdInterval.endAt,
-                  expiresAt,
-                },
+                create: { actorId: user.id, toStatus: 'CONFIRMED' },
               },
             },
             select: bookingSelect,

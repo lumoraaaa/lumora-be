@@ -77,7 +77,7 @@ export class CreatePackageDto {
   @Max(10000)
   editedPhotoCount!: number;
   @IsInt()
-  @Min(1)
+  @Min(0)
   @Max(100)
   depositPercent!: number;
   @IsOptional()

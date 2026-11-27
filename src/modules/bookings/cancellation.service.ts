@@ -207,7 +207,7 @@ export class CancellationService {
         blockedReason,
         requiresRefundAccount: quote.refundVnd > 0,
         tiers,
-        policyLines: describeTiers(tiers),
+        policyLines: booking.depositSnapshotVnd ? describeTiers(tiers) : [],
         quotedAt: now,
       };
     });
@@ -282,7 +282,7 @@ export class CancellationService {
           },
         });
       await tx.payment.updateMany({
-        where: { bookingId: booking.id, kind: 'DEPOSIT', status: 'PENDING' },
+        where: { bookingId: booking.id, status: 'PENDING' },
         data: { status: 'EXPIRED' },
       });
       await tx.resourceHold.updateMany({
