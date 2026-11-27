@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -8,7 +8,10 @@ import {
 import type { Prisma, ShootStatus } from '../../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { PortfolioStorageService } from '../portfolio/portfolio-storage.service.js';
-import { bufferedInterval } from '../availability/availability.service.js';
+import {
+  bufferedInterval,
+  parseStudioHours,
+} from '../availability/availability.service.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { CancellationService } from '../bookings/cancellation.service.js';
 import {
@@ -43,6 +46,7 @@ const bookingListInclude = {
 } as const;
 const bookingInclude = {
   ...bookingListInclude,
+  createdBy: { select: { role: true } },
   photos: {
     where: { status: 'READY' as const },
     orderBy: { createdAt: 'asc' as const },
@@ -81,6 +85,15 @@ export const productionStatuses: ShootStatus[] = [
   'EDITING',
 ];
 const DAY = 86_400_000;
+const WEEKDAYS = [
+  'sunday',
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+] as const;
 const statusLabels: Partial<Record<ShootStatus, string>> = {
   CONFIRMED: 'đã xác nhận',
   IN_PROGRESS: 'đang chụp',
@@ -590,6 +603,12 @@ export class ShootsService {
     const { start, end } = range(dto.startAt, dto.endAt);
     if (start < new Date())
       throw new BadRequestException('Thời gian chụp phải ở trong tương lai.');
+    const addOnIds = dto.addOnIds ?? [];
+    if (
+      new Set(addOnIds).size !== addOnIds.length ||
+      (addOnIds.length && !dto.packageId)
+    )
+      throw new BadRequestException('Dịch vụ bổ sung không hợp lệ.');
     const created = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${dto.photographerId}))`;
       const profile = await tx.photographerProfile.findUnique({
@@ -602,7 +621,6 @@ export class ShootsService {
         throw new BadRequestException('Giờ chụp nằm ngoài lịch làm việc.');
       const studio = await tx.studioSettings.findUnique({
         where: { id: 'lumora' },
-        select: { bookingBufferMinutes: true },
       });
       const bufferMs = (studio?.bookingBufferMinutes ?? 0) * 60_000;
       const proposedHold = bufferedInterval(
@@ -646,16 +664,108 @@ export class ShootsService {
           `Nhiếp ảnh gia đã đủ ${profile.maxShootsPerDay} buổi chụp trong ngày này.`,
         );
       const servicePackage = dto.packageId
-        ? await tx.servicePackage.findUnique({ where: { id: dto.packageId } })
+        ? await tx.servicePackage.findFirst({
+            where: {
+              id: dto.packageId,
+              status: 'PUBLISHED',
+              category: { isActive: true },
+            },
+          })
         : null;
       if (dto.packageId && !servicePackage)
-        throw new BadRequestException('Gói chụp không tồn tại.');
+        throw new BadRequestException('Gói chụp không còn nhận đặt lịch.');
+      if (
+        servicePackage &&
+        end.getTime() - start.getTime() !==
+          servicePackage.durationMinutes * 60_000
+      )
+        throw new BadRequestException(
+          'Thời lượng không khớp gói chụp. Vui lòng chọn lại khung giờ.',
+        );
+      if (servicePackage) {
+        const localStart = localTime(start);
+        const localEnd = localTime(end);
+        const openingHours = studio?.openingHours;
+        const dayHours =
+          openingHours &&
+          typeof openingHours === 'object' &&
+          !Array.isArray(openingHours)
+            ? parseStudioHours(
+                (openingHours as Record<string, unknown>)[
+                  WEEKDAYS[localStart.weekday]
+                ],
+              )
+            : null;
+        if (
+          !dayHours ||
+          localStart.day !== localEnd.day ||
+          localStart.minute < dayHours.start ||
+          localEnd.minute > dayHours.end
+        )
+          throw new BadRequestException(
+            'Khung giờ nằm ngoài giờ hoạt động của studio.',
+          );
+      }
+      const addOns = addOnIds.length
+        ? await tx.serviceAddOn.findMany({
+            where: {
+              id: { in: addOnIds },
+              packageId: servicePackage!.id,
+              isActive: true,
+            },
+          })
+        : [];
+      if (addOns.length !== addOnIds.length)
+        throw new BadRequestException('Dịch vụ bổ sung không còn áp dụng.');
+      const totalPriceVnd = servicePackage
+        ? servicePackage.priceVnd +
+          addOns.reduce((sum, addOn) => sum + addOn.priceVnd, 0)
+        : null;
+      if (totalPriceVnd !== null && totalPriceVnd > 2_000_000_000)
+        throw new BadRequestException('Tổng giá trị đơn vượt giới hạn.');
+      const customer = dto.customerId
+        ? await tx.user.findFirst({
+            where: { id: dto.customerId, role: 'CUSTOMER', status: 'ACTIVE' },
+          })
+        : null;
+      if (dto.customerId && !customer)
+        throw new BadRequestException('Tài khoản khách hàng không hợp lệ.');
       const deliveryDays = servicePackage?.deliveryDays ?? 7;
       return tx.shootBooking.create({
         data: {
+          ...(servicePackage
+            ? { code: `LM-${randomBytes(6).toString('hex').toUpperCase()}` }
+            : {}),
+          customerId: customer?.id,
           photographerId: profile.id,
           packageId: dto.packageId,
           packageNameSnapshot: servicePackage?.name,
+          basePriceSnapshotVnd: servicePackage?.priceVnd,
+          priceSnapshotVnd: totalPriceVnd,
+          depositSnapshotVnd: servicePackage ? 0 : null,
+          durationSnapshotMinutes: servicePackage?.durationMinutes,
+          depositPercentSnapshot: servicePackage ? 0 : null,
+          bookingBufferSnapshotMinutes: servicePackage
+            ? (studio?.bookingBufferMinutes ?? 0)
+            : null,
+          depositPolicySnapshot: null,
+          reschedulePolicySnapshot: servicePackage
+            ? studio?.reschedulePolicy
+            : null,
+          rescheduleCutoffHoursSnapshot: servicePackage
+            ? (studio?.rescheduleCutoffHours ?? 0)
+            : null,
+          cancellationPolicySnapshot: servicePackage
+            ? 'Hủy trước buổi chụp không phát sinh phí thanh toán.'
+            : null,
+          cancellationTiersSnapshot: servicePackage ? [] : undefined,
+          addOns: {
+            create: addOns.map((addOn) => ({
+              addOnId: addOn.id,
+              nameSnapshot: addOn.name,
+              priceSnapshotVnd: addOn.priceVnd,
+            })),
+          },
           deliveryDaysSnapshot: deliveryDays,
           deliveryDueAt: deliveryDueAt(start, deliveryDays),
           deliveredPhotoSnapshotCount: servicePackage?.deliveredPhotoCount,
@@ -663,12 +773,20 @@ export class ShootsService {
           checklist: { create: DEFAULT_CHECKLIST },
           createdById: user.id,
           customerName: dto.customerName.trim(),
-          customerEmail: dto.customerEmail?.trim().toLowerCase(),
+          customerEmail:
+            dto.customerEmail?.trim().toLowerCase() || customer?.email,
+          customerPhone: dto.customerPhone?.trim() || customer?.phone,
           location: dto.location.trim(),
           note: dto.note?.trim(),
           startAt: start,
           endAt: end,
-          history: { create: { actorId: user.id, toStatus: 'ASSIGNED' } },
+          status: servicePackage ? 'CONFIRMED' : 'ASSIGNED',
+          history: {
+            create: {
+              actorId: user.id,
+              toStatus: servicePackage ? 'CONFIRMED' : 'ASSIGNED',
+            },
+          },
         },
         include: bookingInclude,
       });
@@ -934,6 +1052,21 @@ export class ShootsService {
           : (photographerNext[item.status] ?? []).includes(next);
       if (!allowed)
         throw new BadRequestException('Chuyển trạng thái không hợp lệ.');
+      if (
+        item.status === 'SHOT' &&
+        ['PHOTO_SELECTION', 'EDITING'].includes(next) &&
+        item.priceSnapshotVnd &&
+        item.depositSnapshotVnd === 0
+      ) {
+        const paid = await tx.payment.aggregate({
+          where: { bookingId: id, kind: 'FINAL', status: 'SUCCEEDED' },
+          _sum: { receivedVnd: true },
+        });
+        if ((paid._sum.receivedVnd ?? 0) < item.priceSnapshotVnd)
+          throw new BadRequestException(
+            'Khách cần thanh toán toàn bộ qua QR trước khi tiếp tục xử lý ảnh.',
+          );
+      }
       const ready = item.photos.filter((p) => p.status === 'READY');
       if (
         next === 'IN_PROGRESS' &&

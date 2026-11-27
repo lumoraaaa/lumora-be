@@ -6,6 +6,7 @@ import {
   IsIn,
   IsInt,
   IsISO8601,
+  Matches,
   IsOptional,
   IsString,
   IsUUID,
@@ -40,8 +41,17 @@ export class CreateTimeBlockDto {
 export class CreateShootDto {
   @IsUUID() photographerId!: string;
   @IsOptional() @IsUUID() packageId?: string;
+  @IsOptional() @IsUUID() customerId?: string;
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsUUID('all', { each: true })
+  addOnIds?: string[];
   @IsString() @MinLength(2) @MaxLength(100) customerName!: string;
   @IsOptional() @IsEmail() customerEmail?: string;
+  @IsOptional()
+  @Matches(/^\+?[0-9 .-]{8,20}$/, { message: 'Số điện thoại không hợp lệ.' })
+  customerPhone?: string;
   @IsString() @MinLength(2) @MaxLength(250) location!: string;
   @IsOptional() @IsString() @MaxLength(3000) note?: string;
   @IsISO8601() startAt!: string;
@@ -133,10 +143,7 @@ export class ShootQueryDto {
   @IsOptional()
   @IsIn(['startAt', 'createdAt', 'customerName', 'location', 'deliveryDueAt'])
   sort:
-    | 'startAt'
-    | 'createdAt'
-    | 'customerName'
-    | 'location'
-    | 'deliveryDueAt' = 'startAt';
+    'startAt' | 'createdAt' | 'customerName' | 'location' | 'deliveryDueAt' =
+    'startAt';
   @IsOptional() @IsIn(['asc', 'desc']) order: 'asc' | 'desc' = 'asc';
 }

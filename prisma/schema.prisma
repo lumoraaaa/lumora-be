@@ -524,6 +524,7 @@ model ShootBooking {
   createdBy                     User                       @relation("ShootCreator", fields: [createdById], references: [id], onDelete: Restrict)
   customerName                  String
   customerEmail                 String?
+  customerPhone                 String?
   location                      String
   note                          String?
   packageNameSnapshot           String?
