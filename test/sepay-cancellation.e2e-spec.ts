@@ -280,6 +280,33 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
         idempotencyKey: `sepay-${suffix}-${key}`,
       })
       .expect(201);
+    // Seed the historical deposit state explicitly. New bookings are confirmed
+    // immediately and never enter this legacy payment path.
+    const expiresAt = new Date(Date.now() + 15 * 60_000);
+    const created = await prisma.shootBooking.findUniqueOrThrow({
+      where: { id: booking.body.id },
+    });
+    await prisma.shootBooking.update({
+      where: { id: booking.body.id },
+      data: {
+        status: 'PENDING_DEPOSIT',
+        depositSnapshotVnd: 500_000,
+        depositPercentSnapshot: 25,
+        cancellationTiersSnapshot: [
+          { minHoursBefore: 200, refundPercent: 100 },
+          { minHoursBefore: 0, refundPercent: 40 },
+        ],
+        holdExpiresAt: expiresAt,
+        hold: {
+          create: {
+            resourceKey: `PHOTOGRAPHER:${created.photographerId}`,
+            startAt: new Date(booking.body.startAt),
+            endAt: new Date(booking.body.endAt),
+            expiresAt,
+          },
+        },
+      },
+    });
     const deposit = await customer
       .post(`/api/v1/bookings/${booking.body.id}/payments/deposit`)
       .expect(201);
@@ -295,6 +322,80 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
     }
     return { booking: booking.body, deposit: deposit.body };
   }
+
+  it('opens a full VietQR after shooting and settles only the matching bank transfer', async () => {
+    const customer = await login('customer');
+    const staff = await login('photographer');
+    const admin = await login('admin');
+    const booking = await customer
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt: dayAt(12, '04:00'),
+        location: 'Studio',
+        idempotencyKey: `sepay-${suffix}-full-qr`,
+      })
+      .expect(201);
+    expect(booking.body.status).toBe('CONFIRMED');
+    expect(booking.body.depositSnapshotVnd).toBe(0);
+    const id = booking.body.id as string;
+    await staff.post(`/api/v1/staff/payments/bookings/${id}/qr`).expect(400);
+    const now = Date.now();
+    await prisma.shootBooking.update({
+      where: { id },
+      data: {
+        startAt: new Date(now - 2 * 60 * 60_000),
+        endAt: new Date(now - 60 * 60_000),
+      },
+    });
+    await staff
+      .patch(`/api/v1/staff/bookings/${id}/status`)
+      .send({ status: 'IN_PROGRESS' })
+      .expect(200);
+    await staff
+      .patch(`/api/v1/staff/bookings/${id}/status`)
+      .send({ status: 'SHOT' })
+      .expect(200);
+    const opened = await staff
+      .post(`/api/v1/staff/payments/bookings/${id}/qr`)
+      .expect(201);
+    const payment = opened.body.payment;
+    expect(payment.amountVnd).toBe(2_000_000);
+    expect(payment.transfer.qrImageUrl).toContain('qr.sepay.vn/img');
+    expect(payment.transfer.content).toMatch(/^LMR[A-Z0-9]{10}$/);
+    expect(
+      (await admin.post(`/api/v1/admin/payments/bookings/${id}/qr`).expect(201))
+        .body.payment.id,
+    ).toBe(payment.id);
+    await staff
+      .patch(`/api/v1/staff/bookings/${id}/status`)
+      .send({ status: 'EDITING' })
+      .expect(400);
+    const event = transfer('in', 2_000_000, payment.transfer.content);
+    expect((await webhook(event).expect(200)).body.outcome).toBe(
+      'MATCHED_PAYMENT',
+    );
+    expect((await webhook(event).expect(200)).body.duplicate).toBe(true);
+    expect(
+      (await admin.get(`/api/v1/admin/payments/bookings/${id}/qr`).expect(200))
+        .body.remainingVnd,
+    ).toBe(0);
+    expect(
+      (await customer.get(`/api/v1/bookings/${id}/payments`).expect(200)).body
+        .payments[0].status,
+    ).toBe('SUCCEEDED');
+    await staff
+      .patch(`/api/v1/staff/bookings/${id}/status`)
+      .send({ status: 'EDITING' })
+      .expect(200);
+    expect(
+      (
+        await webhook(
+          transfer('in', 2_000_000, payment.transfer.content),
+        ).expect(200)
+      ).body.outcome,
+    ).toBe('NEEDS_REVIEW');
+  });
 
   it('creates SePay transfer instructions and verifies webhooks once', async () => {
     const customer = await login('customer');
