@@ -65,6 +65,33 @@ enum NotificationType {
   NEW_MESSAGE
   PORTFOLIO_REVIEWED
   PORTFOLIO_SUBMITTED
+  REVIEW_SUBMITTED
+  REVIEW_MODERATED
+  SUPPORT_CREATED
+  SUPPORT_REPLIED
+  SUPPORT_UPDATED
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum SupportTicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum SupportTicketCategory {
+  GENERAL
+  BOOKING
+  PAYMENT
+  PHOTOS
+  COMPLAINT
+  OTHER
 }
 
 enum ShootActivityType {
@@ -208,6 +235,12 @@ model User {
   customerNotes      CustomerNote[]       @relation("CustomerNotes")
   authoredNotes      CustomerNote[]       @relation("CustomerNoteAuthor")
   mediaAssets        MediaAsset[]
+  writtenReviews     BookingReview[]      @relation("ReviewCustomer")
+  moderatedReviews   BookingReview[]      @relation("ReviewModerator")
+  reviewEvents       BookingReviewEvent[]
+  supportTickets     SupportTicket[]      @relation("SupportCustomer")
+  supportMessages    SupportMessage[]
+  supportEvents      SupportTicketEvent[]
   createdAt          DateTime             @default(now())
   updatedAt          DateTime             @updatedAt
 
@@ -536,6 +569,8 @@ model ShootBooking {
   history                       ShootStatusHistory[]
   rescheduleRequests            BookingRescheduleRequest[]
   payments                      Payment[]
+  review                        BookingReview?
+  supportTickets                SupportTicket[]
   createdAt                     DateTime                   @default(now())
   updatedAt                     DateTime                   @updatedAt
 
@@ -788,4 +823,86 @@ model CustomerNote {
   updatedAt  DateTime @updatedAt
 
   @@index([customerId, pinned, createdAt])
+}
+
+model BookingReview {
+  id            String               @id @default(uuid()) @db.Uuid
+  bookingId     String               @unique @db.Uuid
+  booking       ShootBooking         @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  customerId    String               @db.Uuid
+  customer      User                 @relation("ReviewCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  rating        Int
+  title         String?
+  body          String
+  status        ReviewStatus         @default(PENDING)
+  adminResponse String?
+  reviewedById  String?              @db.Uuid
+  reviewedBy    User?                @relation("ReviewModerator", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt    DateTime?
+  events        BookingReviewEvent[]
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  @@index([customerId, createdAt])
+  @@index([status, createdAt])
+}
+
+model BookingReviewEvent {
+  id        String        @id @default(uuid()) @db.Uuid
+  reviewId  String        @db.Uuid
+  review    BookingReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  actorId   String        @db.Uuid
+  actor     User          @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  action    String
+  detail    String?
+  createdAt DateTime      @default(now())
+
+  @@index([reviewId, createdAt])
+}
+
+model SupportTicket {
+  id         String                @id @default(uuid()) @db.Uuid
+  code       String                @unique
+  customerId String                @db.Uuid
+  customer   User                  @relation("SupportCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  bookingId  String?               @db.Uuid
+  booking    ShootBooking?         @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  subject    String
+  category   SupportTicketCategory @default(GENERAL)
+  status     SupportTicketStatus   @default(OPEN)
+  messages   SupportMessage[]
+  events     SupportTicketEvent[]
+  createdAt  DateTime              @default(now())
+  updatedAt  DateTime              @updatedAt
+  closedAt   DateTime?
+
+  @@index([customerId, createdAt])
+  @@index([status, updatedAt])
+  @@index([bookingId])
+}
+
+model SupportMessage {
+  id        String        @id @default(uuid()) @db.Uuid
+  ticketId  String        @db.Uuid
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  authorId  String        @db.Uuid
+  author    User          @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  body      String
+  internal  Boolean       @default(false)
+  createdAt DateTime      @default(now())
+
+  @@index([ticketId, createdAt])
+}
+
+model SupportTicketEvent {
+  id        String        @id @default(uuid()) @db.Uuid
+  ticketId  String        @db.Uuid
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  actorId   String        @db.Uuid
+  actor     User          @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  action    String
+  detail    String?
+  createdAt DateTime      @default(now())
+
+  @@index([ticketId, createdAt])
 }
