@@ -1,9 +1,12 @@
 import { Module } from '@nestjs/common';
-import { AvailabilityController } from './availability.controller.js';
+import {
+  AdminAvailabilityController,
+  AvailabilityController,
+} from './availability.controller.js';
 import { AvailabilityService } from './availability.service.js';
 
 @Module({
-  controllers: [AvailabilityController],
+  controllers: [AvailabilityController, AdminAvailabilityController],
   providers: [AvailabilityService],
 })
 export class AvailabilityModule {}

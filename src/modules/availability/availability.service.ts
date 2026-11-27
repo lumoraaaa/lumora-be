@@ -21,6 +21,7 @@ const RESERVED_STATUSES = [
   'CONFIRMED',
   'IN_PROGRESS',
   'SHOT',
+  'PHOTO_SELECTION',
   'EDITING',
   'DELIVERED',
 ] as const;
@@ -29,6 +30,7 @@ const VIETNAM_OFFSET = 7 * 60 * MINUTE;
 
 type Interval = { startAt: Date; endAt: Date };
 type PhotographerSchedule = {
+  id?: string;
   weeklyHours: { startMinute: number; endMinute: number }[];
   timeBlocks: Interval[];
   shoots: Interval[];
@@ -85,6 +87,7 @@ export function calculateAvailableSlots(input: {
     startAt: string;
     endAt: string;
     availablePhotographers: number;
+    availablePhotographerIds: string[];
   }[] = [];
   for (
     let startMinute = Math.ceil(studioHours.start / 30) * 30;
@@ -95,7 +98,7 @@ export function calculateAvailableSlots(input: {
     if (startAt <= now) continue;
     const endAt = new Date(startAt.getTime() + durationMinutes * MINUTE);
     const proposedHold = bufferedInterval(startAt, endAt, bufferMinutes);
-    const availablePhotographers = photographers.filter(
+    const available = photographers.filter(
       (person) =>
         (person.maxShootsPerDay === undefined ||
           (person.shootsToday ?? 0) < person.maxShootsPerDay) &&
@@ -118,12 +121,15 @@ export function calculateAvailableSlots(input: {
             proposedHold.startAt < hold.endAt &&
             proposedHold.endAt > hold.startAt,
         ),
-    ).length;
-    if (availablePhotographers > 0) {
+    );
+    if (available.length > 0) {
       slots.push({
         startAt: startAt.toISOString(),
         endAt: endAt.toISOString(),
-        availablePhotographers,
+        availablePhotographers: available.length,
+        availablePhotographerIds: available.flatMap((person) =>
+          person.id ? [person.id] : [],
+        ),
       });
     }
   }
@@ -135,6 +141,45 @@ export class AvailabilityService {
   constructor(private readonly prisma: PrismaService) {}
 
   async get(query: AvailabilityQueryDto) {
+    const result = await this.calculate(query);
+    return {
+      ...result,
+      slots: result.slots.map(
+        ({ availablePhotographerIds: _ids, ...slot }) => slot,
+      ),
+    };
+  }
+
+  async getAdmin(query: AvailabilityQueryDto) {
+    const result = await this.calculate(query);
+    const people = await this.prisma.photographerProfile.findMany({
+      where: {
+        id: {
+          in: [
+            ...new Set(
+              result.slots.flatMap((slot) => slot.availablePhotographerIds),
+            ),
+          ],
+        },
+      },
+      select: { id: true, displayName: true },
+    });
+    const names = new Map(
+      people.map((person) => [person.id, person.displayName]),
+    );
+    return {
+      ...result,
+      slots: result.slots.map(({ availablePhotographerIds, ...slot }) => ({
+        ...slot,
+        photographers: availablePhotographerIds.map((id) => ({
+          id,
+          displayName: names.get(id) ?? 'Nhiếp ảnh gia',
+        })),
+      })),
+    };
+  }
+
+  private async calculate(query: AvailabilityQueryDto) {
     const { packageId, date } = query;
     const [year, month, day] = date.split('-').map(Number);
     const dateAtUtc = new Date(Date.UTC(year, month - 1, day));
@@ -164,6 +209,7 @@ export class AvailabilityService {
         },
         select: {
           id: true,
+          displayName: true,
           maxShootsPerDay: true,
           weeklyHours: {
             where: { weekday },
