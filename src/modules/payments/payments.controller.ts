@@ -84,6 +84,22 @@ export class AdminPaymentsController {
     return this.payments.adminBankTransactions(query);
   }
 
+  @Get('bookings/:bookingId/qr')
+  bookingQr(
+    @CurrentUser() user: AuthUser,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+  ) {
+    return this.payments.bookingQr(user, bookingId);
+  }
+
+  @Post('bookings/:bookingId/qr')
+  openBookingQr(
+    @CurrentUser() user: AuthUser,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+  ) {
+    return this.payments.openBookingQr(user, bookingId);
+  }
+
   @Get(':id')
   detail(@Param('id', ParseUUIDPipe) id: string) {
     return this.payments.adminDetail(id);
@@ -114,6 +130,29 @@ export class AdminPaymentsController {
     @Body() dto: RecordRefundDto,
   ) {
     return this.payments.recordRefund(user, id, dto);
+  }
+}
+
+@ApiTags('photographer-payments')
+@Roles('PHOTOGRAPHER')
+@Controller('staff/payments')
+export class StaffPaymentsController {
+  constructor(private readonly payments: PaymentsService) {}
+
+  @Get('bookings/:bookingId/qr')
+  bookingQr(
+    @CurrentUser() user: AuthUser,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+  ) {
+    return this.payments.bookingQr(user, bookingId);
+  }
+
+  @Post('bookings/:bookingId/qr')
+  openBookingQr(
+    @CurrentUser() user: AuthUser,
+    @Param('bookingId', ParseUUIDPipe) bookingId: string,
+  ) {
+    return this.payments.openBookingQr(user, bookingId);
   }
 }
 

@@ -68,6 +68,7 @@ const paymentInclude = {
       customerName: true,
       status: true,
       priceSnapshotVnd: true,
+      depositSnapshotVnd: true,
     },
   },
   transactions: { orderBy: { createdAt: 'asc' as const } },
@@ -133,6 +134,102 @@ export class PaymentsService {
         transfer: sepayTransferInstructions(payment),
       };
     return { ...payment, provider: 'SANDBOX' as const };
+  }
+
+  private async accessibleBooking(user: AuthUser, bookingId: string) {
+    const booking = await this.prisma.shootBooking.findUnique({
+      where: { id: bookingId },
+      include: { photographer: { select: { userId: true } } },
+    });
+    if (
+      !booking ||
+      (user.role !== 'ADMIN' && booking.photographer.userId !== user.id)
+    )
+      throw new NotFoundException('Không tìm thấy buổi chụp.');
+    return booking;
+  }
+
+  async bookingQr(user: AuthUser, bookingId: string) {
+    const booking = await this.accessibleBooking(user, bookingId);
+    const remainingVnd = await this.prisma.$transaction((tx) =>
+      this.remaining(tx, bookingId, booking.priceSnapshotVnd ?? 0),
+    );
+    const payment = await this.prisma.payment.findFirst({
+      where: { bookingId, kind: 'FINAL', method: { in: ['SEPAY', 'SANDBOX'] } },
+      orderBy: { createdAt: 'desc' },
+    });
+    return {
+      provider: env.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX',
+      remainingVnd,
+      payment: payment
+        ? {
+            ...this.checkoutView(payment),
+            ...(payment.status === 'PENDING' &&
+            payment.method === 'SANDBOX' &&
+            env.NODE_ENV !== 'production'
+              ? await sandboxCheckout(payment.id)
+              : {}),
+          }
+        : null,
+    };
+  }
+
+  async openBookingQr(user: AuthUser, bookingId: string) {
+    const method: PaymentMethod =
+      env.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX';
+    if (method === 'SANDBOX') assertSandboxEnabled();
+    await this.accessibleBooking(user, bookingId);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "ShootBooking" WHERE id = ${bookingId}::uuid FOR UPDATE`;
+      const booking = await tx.shootBooking.findUniqueOrThrow({
+        where: { id: bookingId },
+        include: { createdBy: { select: { role: true } } },
+      });
+      if (
+        booking.status !== 'SHOT' &&
+        !(
+          user.role === 'ADMIN' &&
+          booking.status === 'CONFIRMED' &&
+          booking.createdBy.role === 'ADMIN'
+        )
+      )
+        throw new BadRequestException(
+          'Chỉ mở QR tại quầy khi xác nhận lịch hoặc sau khi chụp xong.',
+        );
+      if (!booking.priceSnapshotVnd || booking.priceSnapshotVnd <= 0)
+        throw new BadRequestException('Buổi chụp chưa có giá thanh toán.');
+      const amountVnd = await this.remaining(
+        tx,
+        bookingId,
+        booking.priceSnapshotVnd,
+      );
+      if (!amountVnd) return;
+      const pending = await tx.payment.findFirst({
+        where: {
+          bookingId,
+          kind: 'FINAL',
+          status: { in: ['PENDING', 'NEEDS_REVIEW', 'LATE_PAID'] },
+        },
+      });
+      if (pending) {
+        if (pending.status !== 'PENDING')
+          throw new ConflictException(
+            'Khoản chuyển khoản đang cần đối soát; chưa thể tạo QR mới.',
+          );
+        return;
+      }
+      await tx.payment.create({
+        data: {
+          bookingId,
+          kind: 'FINAL',
+          method,
+          amountVnd,
+          providerReference: method === 'SEPAY' ? newPaymentCode() : null,
+          recordedById: user.id,
+        },
+      });
+    });
+    return this.bookingQr(user, bookingId);
   }
 
   async createDeposit(user: AuthUser, bookingId: string) {
@@ -215,10 +312,19 @@ export class PaymentsService {
     );
     return {
       provider: env.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX',
-      payments: payments.map((payment) =>
-        payment.method === 'SEPAY' && payment.status === 'PENDING'
-          ? this.checkoutView(payment)
-          : payment,
+      payments: await Promise.all(
+        payments.map(async (payment) =>
+          payment.status === 'PENDING' && payment.method === 'SEPAY'
+            ? this.checkoutView(payment)
+            : payment.status === 'PENDING' &&
+                payment.method === 'SANDBOX' &&
+                env.NODE_ENV !== 'production'
+              ? {
+                  ...this.checkoutView(payment),
+                  ...(await sandboxCheckout(payment.id)),
+                }
+              : payment,
+        ),
       ),
       remainingVnd,
     };
@@ -238,6 +344,7 @@ export class PaymentsService {
       id: payment.id,
       bookingId: payment.bookingId,
       amountVnd: payment.amountVnd,
+      kind: payment.kind,
       status: payment.status,
       bookingCode: payment.booking.code,
       packageName: payment.booking.packageNameSnapshot,
@@ -315,7 +422,10 @@ export class PaymentsService {
       const payment = await tx.payment.findUniqueOrThrow({
         where: { id: event.paymentId },
       });
-      if (payment.method !== method || payment.kind !== 'DEPOSIT')
+      if (
+        payment.method !== method ||
+        !['DEPOSIT', 'FINAL'].includes(payment.kind)
+      )
         throw new BadRequestException(
           'Loại khoản thanh toán không hỗ trợ callback này.',
         );
@@ -357,8 +467,8 @@ export class PaymentsService {
       } else if (
         booking.status === 'EXPIRED' ||
         booking.status === 'CANCELLED' ||
-        !booking.holdExpiresAt ||
-        booking.holdExpiresAt <= now
+        (payment.kind === 'DEPOSIT' &&
+          (!booking.holdExpiresAt || booking.holdExpiresAt <= now))
       ) {
         outcome = 'LATE_PAID';
         reason = 'Tiền đến sau khi đơn hoặc lượt giữ chỗ hết hiệu lực.';
@@ -367,9 +477,11 @@ export class PaymentsService {
           data: { status: 'LATE_PAID', receivedVnd: event.amountVnd },
         });
         if (
-          booking.status === 'PENDING_DEPOSIT' ||
-          (booking.status === 'RESCHEDULE_REQUESTED' &&
-            booking.rescheduleRequests[0]?.previousStatus === 'PENDING_DEPOSIT')
+          payment.kind === 'DEPOSIT' &&
+          (booking.status === 'PENDING_DEPOSIT' ||
+            (booking.status === 'RESCHEDULE_REQUESTED' &&
+              booking.rescheduleRequests[0]?.previousStatus ===
+                'PENDING_DEPOSIT'))
         ) {
           await tx.shootBooking.update({
             where: { id: booking.id },
@@ -393,9 +505,27 @@ export class PaymentsService {
           });
         }
       } else if (
-        booking.status === 'PENDING_DEPOSIT' ||
-        (booking.status === 'RESCHEDULE_REQUESTED' &&
-          booking.rescheduleRequests[0]?.previousStatus === 'PENDING_DEPOSIT')
+        payment.kind === 'FINAL' &&
+        [
+          'CONFIRMED',
+          'SHOT',
+          'PHOTO_SELECTION',
+          'EDITING',
+          'DELIVERED',
+          'COMPLETED',
+        ].includes(booking.status)
+      ) {
+        outcome = 'SUCCEEDED';
+        await tx.payment.update({
+          where: { id: payment.id },
+          data: { status: 'SUCCEEDED', receivedVnd: event.amountVnd },
+        });
+      } else if (
+        payment.kind === 'DEPOSIT' &&
+        (booking.status === 'PENDING_DEPOSIT' ||
+          (booking.status === 'RESCHEDULE_REQUESTED' &&
+            booking.rescheduleRequests[0]?.previousStatus ===
+              'PENDING_DEPOSIT'))
       ) {
         outcome = 'SUCCEEDED';
         await tx.payment.update({
@@ -539,6 +669,10 @@ export class PaymentsService {
         });
         if (!booking)
           throw new NotFoundException('Không tìm thấy đơn đặt lịch.');
+        if (booking.depositSnapshotVnd === 0)
+          throw new BadRequestException(
+            'Đơn này chỉ nhận thanh toán toàn bộ qua mã QR sau buổi chụp.',
+          );
         if (
           ![
             'DEPOSIT_PAID',
