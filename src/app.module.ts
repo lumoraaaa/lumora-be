@@ -20,6 +20,7 @@ import { AccountModule } from './modules/account/account.module.js';
 import { MediaModule } from './modules/media/media.module.js';
 import { AftercareModule } from './modules/aftercare/aftercare.module.js';
 import { DashboardModule } from './modules/dashboard/dashboard.module.js';
+import { FinanceModule } from './modules/finance/finance.module.js';
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module.js';
     MediaModule,
     AftercareModule,
     DashboardModule,
+    FinanceModule,
   ],
 })
 export class AppModule {}

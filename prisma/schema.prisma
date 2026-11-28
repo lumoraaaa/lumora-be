@@ -199,6 +199,11 @@ enum PaymentEventOutcome {
   LATE_PAID
 }
 
+enum InvoiceStatus {
+  ISSUED
+  VOID
+}
+
 enum ShootPhotoKind {
   PREVIEW
   FINAL
@@ -229,6 +234,8 @@ model User {
   customerBookings   ShootBooking[]       @relation("CustomerBookings")
   recordedPayments   Payment[]            @relation("PaymentRecorder")
   recordedRefunds    Refund[]             @relation("RefundRecorder")
+  issuedInvoices     Invoice[]            @relation("InvoiceIssuer")
+  voidedInvoices     Invoice[]            @relation("InvoiceVoider")
   notifications      Notification[]
   shootMessages      ShootMessage[]
   shootActivities    ShootActivity[]
@@ -570,6 +577,7 @@ model ShootBooking {
   history                       ShootStatusHistory[]
   rescheduleRequests            BookingRescheduleRequest[]
   payments                      Payment[]
+  invoice                       Invoice?
   review                        BookingReview?
   supportTickets                SupportTicket[]
   createdAt                     DateTime                   @default(now())
@@ -663,6 +671,34 @@ model Payment {
   @@unique([method, evidenceReference])
   @@index([bookingId, kind, status])
   @@index([status, createdAt])
+}
+
+/// Internal studio payment document. This is not a tax e-invoice.
+model Invoice {
+  id                  String        @id @default(uuid()) @db.Uuid
+  sequence            Int           @unique @default(autoincrement())
+  bookingId           String        @unique @db.Uuid
+  booking             ShootBooking  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  status              InvoiceStatus @default(ISSUED)
+  customerName        String
+  customerEmail       String?
+  customerPhone       String?
+  studioName          String
+  studioAddress       String?
+  studioEmail         String?
+  studioPhone         String?
+  items               Json
+  totalVnd            Int
+  receivedAtIssueVnd  Int
+  issuedAt            DateTime      @default(now())
+  issuedById          String        @db.Uuid
+  issuedBy            User          @relation("InvoiceIssuer", fields: [issuedById], references: [id], onDelete: Restrict)
+  voidedAt            DateTime?
+  voidReason          String?
+  voidedById          String?       @db.Uuid
+  voidedBy            User?         @relation("InvoiceVoider", fields: [voidedById], references: [id], onDelete: Restrict)
+
+  @@index([status, issuedAt])
 }
 
 model PaymentTransaction {
