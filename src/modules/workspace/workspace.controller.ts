@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Roles } from '../auth/auth.decorators.js';
@@ -16,6 +17,7 @@ import {
   CreateChecklistItemDto,
   CreateMessageDto,
   CustomerRevisionDto,
+  CustomerAlbumQueryDto,
   SubmitSelectionDto,
   UpdateBriefDto,
   UpdateChecklistItemDto,
@@ -116,6 +118,14 @@ export class WorkspaceController {
     return this.workspace.photos(user, id);
   }
 
+  @Get('photos/:photoId/download') download(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('photoId', ParseUUIDPipe) photoId: string,
+  ) {
+    return this.workspace.downloadPhoto(user, id, photoId);
+  }
+
   @Put('selection') selection(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
@@ -138,5 +148,17 @@ export class WorkspaceController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.workspace.approveDelivery(user, id);
+  }
+}
+
+@ApiTags('customer-albums')
+@Roles('CUSTOMER')
+@Controller('me/albums')
+export class CustomerAlbumsController {
+  constructor(private readonly workspace: WorkspaceService) {}
+
+  @Get()
+  list(@CurrentUser() user: AuthUser, @Query() query: CustomerAlbumQueryDto) {
+    return this.workspace.customerAlbums(user, query);
   }
 }

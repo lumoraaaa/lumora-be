@@ -55,6 +55,19 @@ export class PortfolioStorageService {
     );
   }
 
+  downloadUrl(key: string, filename: string) {
+    const safeName = filename.replace(/[\r\n]/g, '').slice(0, 180);
+    return getSignedUrl(
+      this.client,
+      new GetObjectCommand({
+        Bucket: env.S3_BUCKET,
+        Key: key,
+        ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(safeName)}`,
+      }),
+      { expiresIn: SIGNED_VIEW_SECONDS },
+    );
+  }
+
   async readImage(key: string) {
     const object = await this.client.send(
       new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key }),

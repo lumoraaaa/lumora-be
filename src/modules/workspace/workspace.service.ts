@@ -8,6 +8,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import type { ShootStatus } from '../../generated/prisma/enums.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { PrismaService } from '../database/prisma.service.js';
 import {
@@ -24,6 +25,7 @@ import {
 import { DEFAULT_CHECKLIST } from './checklist-template.js';
 import type {
   CreateChecklistItemDto,
+  CustomerAlbumQueryDto,
   CreateMessageDto,
   SubmitSelectionDto,
   UpdateBriefDto,
@@ -448,6 +450,122 @@ export class WorkspaceService implements OnModuleInit, OnModuleDestroy {
   }
 
   // ---- Photos, selection and delivery -------------------------------------
+
+  async customerAlbums(user: AuthUser, query: CustomerAlbumQueryDto) {
+    const where: Prisma.ShootBookingWhereInput = {
+      customerId: user.id,
+      status: {
+        in: ['SHOT', 'PHOTO_SELECTION', 'EDITING', 'DELIVERED', 'COMPLETED'],
+      },
+      ...(query.q?.trim()
+        ? {
+            OR: [
+              { code: { contains: query.q.trim(), mode: 'insensitive' } },
+              {
+                packageNameSnapshot: {
+                  contains: query.q.trim(),
+                  mode: 'insensitive',
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+    const [bookings, total] = await this.prisma.$transaction([
+      this.prisma.shootBooking.findMany({
+        where,
+        select: {
+          id: true,
+          code: true,
+          status: true,
+          packageNameSnapshot: true,
+          startAt: true,
+          deliveredAt: true,
+          selectionSubmittedAt: true,
+          photographer: { select: { displayName: true } },
+        },
+        orderBy: { startAt: 'desc' },
+        skip: (query.page - 1) * query.perPage,
+        take: query.perPage,
+      }),
+      this.prisma.shootBooking.count({ where }),
+    ]);
+    if (!bookings.length) return { rows: [], total };
+    const photos = await this.prisma.shootPhoto.findMany({
+      where: {
+        bookingId: { in: bookings.map((booking) => booking.id) },
+        status: 'READY',
+      },
+      select: { bookingId: true, kind: true, objectKey: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const editingIds = bookings
+      .filter((booking) => booking.status === 'EDITING' && booking.deliveredAt)
+      .map((booking) => booking.id);
+    const revisionStarts = editingIds.length
+      ? await this.prisma.shootStatusHistory.findMany({
+          where: {
+            bookingId: { in: editingIds },
+            fromStatus: 'DELIVERED',
+            toStatus: 'EDITING',
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { bookingId: true, createdAt: true },
+        })
+      : [];
+    const latestRevision = new Map<string, Date>();
+    for (const transition of revisionStarts) {
+      if (!latestRevision.has(transition.bookingId))
+        latestRevision.set(transition.bookingId, transition.createdAt);
+    }
+    const rows = await Promise.all(
+      bookings.map(async (booking) => {
+        const own = photos.filter((photo) => photo.bookingId === booking.id);
+        const previews =
+          booking.status === 'SHOT'
+            ? []
+            : own.filter((photo) => photo.kind === 'PREVIEW');
+        const showFinals =
+          ['DELIVERED', 'COMPLETED'].includes(booking.status) ||
+          (booking.status === 'EDITING' && booking.deliveredAt !== null);
+        const cutoff = latestRevision.get(booking.id);
+        const finals = showFinals
+          ? own.filter(
+              (photo) =>
+                photo.kind === 'FINAL' &&
+                (!cutoff || photo.createdAt <= cutoff),
+            )
+          : [];
+        const cover = finals[0] ?? previews[0];
+        return {
+          ...booking,
+          previewCount: previews.length,
+          finalCount: finals.length,
+          coverUrl: cover ? await this.storage.viewUrl(cover.objectKey) : null,
+        };
+      }),
+    );
+    return { rows, total };
+  }
+
+  async downloadPhoto(user: AuthUser, bookingId: string, photoId: string) {
+    const { as } = await this.access(user, bookingId);
+    if (as !== 'CUSTOMER') throw new ForbiddenException();
+    const visible = await this.photos(user, bookingId);
+    if (
+      !visible.some((photo) => photo.id === photoId && photo.kind === 'FINAL')
+    )
+      throw new NotFoundException('Ảnh thành phẩm chưa được bàn giao.');
+    const photo = await this.prisma.shootPhoto.findUnique({
+      where: { id: photoId },
+      select: { objectKey: true, originalName: true },
+    });
+    if (!photo) throw new NotFoundException('Không tìm thấy ảnh.');
+    return {
+      url: await this.storage.downloadUrl(photo.objectKey, photo.originalName),
+      expiresInSeconds: 15 * 60,
+    };
+  }
 
   async photos(user: AuthUser, bookingId: string) {
     const { booking, as } = await this.access(user, bookingId);

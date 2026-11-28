@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
@@ -9,6 +10,9 @@ import {
   IsUUID,
   MaxLength,
   MinLength,
+  IsInt,
+  Min,
+  Max,
 } from 'class-validator';
 import { CHECKLIST_STAGES } from './checklist-template.js';
 
@@ -47,4 +51,10 @@ export class SubmitSelectionDto {
 
 export class CustomerRevisionDto {
   @IsString() @MinLength(2) @MaxLength(2000) note!: string;
+}
+
+export class CustomerAlbumQueryDto {
+  @IsOptional() @IsString() @MaxLength(60) q?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page = 1;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(24) perPage = 12;
 }
