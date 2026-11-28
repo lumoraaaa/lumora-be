@@ -182,6 +182,12 @@ describe('Shoot project workspace (e2e)', () => {
     expect(asCustomer.body.permissions.manageChecklist).toBe(false);
     expect((await a.get(ws).expect(200)).body.viewerRole).toBe('PHOTOGRAPHER');
     expect((await admin.get(ws).expect(200)).body.viewerRole).toBe('ADMIN');
+    expect(
+      (await customer.get('/api/v1/me/albums').expect(200)).body.total,
+    ).toBe(0);
+    expect((await other.get('/api/v1/me/albums').expect(200)).body.total).toBe(
+      0,
+    );
 
     // Brief and checklist are staff-only tools.
     await customer.patch(`${ws}/brief`).send({ brief: 'x' }).expect(403);
@@ -237,6 +243,13 @@ describe('Shoot project workspace (e2e)', () => {
       .send({ status: 'IN_PROGRESS' })
       .expect(200);
     await a.patch(`${staff}/status`).send({ status: 'SHOT' }).expect(200);
+    const albumBefore = await customer.get('/api/v1/me/albums').expect(200);
+    expect(albumBefore.body.rows[0]).toMatchObject({
+      id,
+      previewCount: 0,
+      finalCount: 0,
+      coverUrl: null,
+    });
     await a
       .patch(`${staff}/status`)
       .send({ status: 'PHOTO_SELECTION' })
@@ -269,6 +282,20 @@ describe('Shoot project workspace (e2e)', () => {
     const gallery = await customer.get(`${ws}/photos`).expect(200);
     expect(gallery.body).toHaveLength(3);
     expect(gallery.body[0].url).toMatch(/^http/);
+    const albumReady = await customer.get('/api/v1/me/albums').expect(200);
+    expect(albumReady.body.rows[0].previewCount).toBe(3);
+    expect(albumReady.body.rows[0].coverUrl).toMatch(/^http/);
+    expect(
+      (
+        await customer
+          .get('/api/v1/me/albums')
+          .query({ q: booking.code })
+          .expect(200)
+      ).body.total,
+    ).toBe(1);
+    expect((await other.get('/api/v1/me/albums').expect(200)).body.total).toBe(
+      0,
+    );
 
     // Selection is the customer's (or admin's) call and respects the package.
     await a.patch(`${staff}/status`).send({ status: 'EDITING' }).expect(400);
@@ -309,11 +336,25 @@ describe('Shoot project workspace (e2e)', () => {
         (photo: { kind: string }) => photo.kind === 'FINAL',
       ),
     ).toBe(false);
+    await customer.get(`${ws}/photos/${final}/download`).expect(404);
+    await other.get(`${ws}/photos/${final}/download`).expect(404);
+    await a.get(`${ws}/photos/${final}/download`).expect(403);
     await customer.post(`${ws}/approve`).expect(400);
     await a.patch(`${staff}/status`).send({ status: 'DELIVERED' }).expect(200);
     const delivered = await customer.get(ws).expect(200);
     expect(delivered.body.deliveredAt).toBeTruthy();
     expect(delivered.body.permissions.approveDelivery).toBe(true);
+    const download = await customer
+      .get(`${ws}/photos/${final}/download`)
+      .expect(200);
+    expect(download.body.expiresInSeconds).toBe(900);
+    const file = await fetch(download.body.url);
+    expect(file.ok).toBe(true);
+    expect(file.headers.get('content-disposition')).toContain('attachment');
+    expect(
+      (await customer.get('/api/v1/me/albums').expect(200)).body.rows[0]
+        .finalCount,
+    ).toBe(1);
 
     // A revision sends the shoot back to editing until a new final exists.
     await a
@@ -338,6 +379,13 @@ describe('Shoot project workspace (e2e)', () => {
         (photo: { id: string }) => photo.id === replacement,
       ),
     ).toBe(false);
+    const albumDuringRevision = await customer
+      .get('/api/v1/me/albums')
+      .expect(200);
+    expect(albumDuringRevision.body.rows[0].finalCount).toBe(1);
+    expect(albumDuringRevision.body.rows[0].coverUrl).toMatch(/^http/);
+    await customer.get(`${ws}/photos/${final}/download`).expect(200);
+    await customer.get(`${ws}/photos/${replacement}/download`).expect(404);
     await a.patch(`${staff}/photos/${final}/resolve`).expect(200);
     await a.patch(`${staff}/status`).send({ status: 'DELIVERED' }).expect(200);
     const approved = await customer.post(`${ws}/approve`).expect(201);
