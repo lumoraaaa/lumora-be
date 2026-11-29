@@ -15,9 +15,9 @@ async function main() {
     create: {
       id: 'lumora',
       name: 'Lumora',
-      tagline: 'Lưu giữ những khoảnh khắc đáng nhớ',
+      tagline: 'Mỗi khoảnh khắc đều có một câu chuyện',
       introduction:
-        'Dịch vụ chụp ảnh chân dung, gia đình và sự kiện tại Lumora.',
+        'Những bức ảnh chân dung và gia đình được tạo nên từ ánh sáng, sự gần gũi và những khoảnh khắc rất riêng.',
       serviceAreas: ['TP. Hồ Chí Minh'],
       openingHours: {
         monday: '09:00-18:00',
@@ -27,9 +27,27 @@ async function main() {
         friday: '09:00-18:00',
         saturday: '09:00-18:00',
       },
-      depositPolicy: 'Đặt cọc theo tỷ lệ hiển thị ở từng gói dịch vụ.',
+      depositPolicy: 'Thanh toán sau buổi chụp theo hướng dẫn trong lịch hẹn.',
     },
     update: {},
+  });
+  await prisma.studioSettings.updateMany({
+    where: {
+      id: 'lumora',
+      tagline: 'Lưu giữ những khoảnh khắc đáng nhớ',
+    },
+    data: { tagline: 'Mỗi khoảnh khắc đều có một câu chuyện' },
+  });
+  await prisma.studioSettings.updateMany({
+    where: {
+      id: 'lumora',
+      introduction:
+        'Dịch vụ chụp ảnh chân dung, gia đình và sự kiện tại Lumora.',
+    },
+    data: {
+      introduction:
+        'Những bức ảnh chân dung và gia đình được tạo nên từ ánh sáng, sự gần gũi và những khoảnh khắc rất riêng.',
+    },
   });
 
   const categories = [
@@ -62,7 +80,8 @@ async function main() {
       categoryId: portrait.id,
       slug: 'chan-dung-co-ban',
       name: 'Chân dung cơ bản',
-      summary: 'Buổi chụp cá nhân nhẹ nhàng tại studio.',
+      summary:
+        'Một buổi chụp chân dung với ánh sáng dịu và nhịp chụp thoải mái.',
       priceVnd: 1200000,
       durationMinutes: 90,
       deliveredPhotoCount: 30,
@@ -75,7 +94,7 @@ async function main() {
       categoryId: family.id,
       slug: 'gia-dinh-am-ap',
       name: 'Gia đình ấm áp',
-      summary: 'Lưu giữ những khoảnh khắc của cả nhà.',
+      summary: 'Những cái ôm, ánh nhìn và tiếng cười của cả nhà.',
       priceVnd: 2500000,
       durationMinutes: 120,
       deliveredPhotoCount: 60,
@@ -88,7 +107,7 @@ async function main() {
       categoryId: portrait.id,
       slug: 'chan-dung-thuong-hieu',
       name: 'Chân dung thương hiệu',
-      summary: 'Hình ảnh chuyên nghiệp dành cho hồ sơ và truyền thông cá nhân.',
+      summary: 'Chân dung chỉn chu cho hồ sơ và hình ảnh cá nhân.',
       priceVnd: 2200000,
       durationMinutes: 120,
       deliveredPhotoCount: 50,
@@ -101,7 +120,7 @@ async function main() {
       categoryId: portrait.id,
       slug: 'chan-dung-concept',
       name: 'Chân dung concept',
-      summary: 'Một concept riêng với ánh sáng và cách thể hiện có chủ đích.',
+      summary: 'Bộ ảnh theo ý tưởng riêng, chú trọng ánh sáng và biểu cảm.',
       priceVnd: 3800000,
       durationMinutes: 150,
       deliveredPhotoCount: 80,
@@ -114,7 +133,7 @@ async function main() {
       categoryId: family.id,
       slug: 'gia-dinh-khoanh-khac',
       name: 'Khoảnh khắc gia đình',
-      summary: 'Bộ ảnh nhiều thế hệ trong không gian studio ấm cúng.',
+      summary: 'Dành cho những buổi sum họp nhiều thế hệ.',
       priceVnd: 3500000,
       durationMinutes: 150,
       deliveredPhotoCount: 90,
@@ -127,7 +146,7 @@ async function main() {
       categoryId: family.id,
       slug: 'me-bau-diu-dang',
       name: 'Mẹ bầu dịu dàng',
-      summary: 'Lưu giữ cột mốc chờ đón thành viên mới bằng ánh sáng mềm.',
+      summary: 'Một dấu mốc dịu dàng trước ngày đón thành viên mới.',
       priceVnd: 2900000,
       durationMinutes: 120,
       deliveredPhotoCount: 60,
@@ -140,7 +159,7 @@ async function main() {
       categoryId: event.id,
       slug: 'su-kien-than-mat',
       name: 'Sự kiện thân mật',
-      summary: 'Phóng sự hình ảnh cho tiệc cưới và những dịp đặc biệt.',
+      summary: 'Ghi lại nhịp điệu và cảm xúc của ngày gặp gỡ.',
       priceVnd: 4900000,
       durationMinutes: 240,
       deliveredPhotoCount: 180,
@@ -153,7 +172,7 @@ async function main() {
       categoryId: event.id,
       slug: 'su-kien-thuong-hieu',
       name: 'Sự kiện thương hiệu',
-      summary: 'Ghi lại hoạt động, con người và những khoảnh khắc nổi bật.',
+      summary: 'Những khoảnh khắc làm nên câu chuyện của thương hiệu.',
       priceVnd: 6500000,
       durationMinutes: 360,
       deliveredPhotoCount: 250,
@@ -163,11 +182,31 @@ async function main() {
       coverImageUrl: `${demoAssetOrigin}/demo/ai-studio-bts.jpg`,
     },
   ];
+  const previousSummaries: Record<string, string> = {
+    'chan-dung-co-ban': 'Buổi chụp cá nhân nhẹ nhàng tại studio.',
+    'gia-dinh-am-ap': 'Lưu giữ những khoảnh khắc của cả nhà.',
+    'chan-dung-thuong-hieu':
+      'Hình ảnh chuyên nghiệp dành cho hồ sơ và truyền thông cá nhân.',
+    'chan-dung-concept':
+      'Một concept riêng với ánh sáng và cách thể hiện có chủ đích.',
+    'gia-dinh-khoanh-khac':
+      'Bộ ảnh nhiều thế hệ trong không gian studio ấm cúng.',
+    'me-bau-diu-dang':
+      'Lưu giữ cột mốc chờ đón thành viên mới bằng ánh sáng mềm.',
+    'su-kien-than-mat':
+      'Phóng sự hình ảnh cho tiệc cưới và những dịp đặc biệt.',
+    'su-kien-thuong-hieu':
+      'Ghi lại hoạt động, con người và những khoảnh khắc nổi bật.',
+  };
   for (const item of packages) {
     await prisma.servicePackage.upsert({
       where: { slug: item.slug },
       create: { ...item, status: 'PUBLISHED' },
       update: {},
+    });
+    await prisma.servicePackage.updateMany({
+      where: { slug: item.slug, summary: previousSummaries[item.slug] },
+      data: { summary: item.summary },
     });
     await prisma.servicePackage.updateMany({
       where: { slug: item.slug, coverImageUrl: null },

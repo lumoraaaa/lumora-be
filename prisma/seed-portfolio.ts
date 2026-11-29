@@ -63,7 +63,7 @@ const photographers = [
     displayName: 'Mai An',
     bio: 'Nhiếp ảnh gia yêu ánh sáng tự nhiên và những khoảnh khắc đời thường.',
     styles: ['chân dung', 'đời thường'],
-    experienceYears: 5,
+    experienceYears: 0,
   },
   {
     email: 'portfolio.minh-khoa@lumora.local',
@@ -71,7 +71,7 @@ const photographers = [
     displayName: 'Minh Khoa',
     bio: 'Tập trung vào câu chuyện của con người và không gian.',
     styles: ['sự kiện', 'phóng sự'],
-    experienceYears: 4,
+    experienceYears: 0,
   },
   {
     email: 'portfolio.lan-chi@lumora.local',
@@ -79,7 +79,7 @@ const photographers = [
     displayName: 'Lan Chi',
     bio: 'Ghi lại sự gắn bó của gia đình, trẻ nhỏ và những cột mốc đầu đời.',
     styles: ['gia đình', 'mẹ bầu', 'trẻ em'],
-    experienceYears: 6,
+    experienceYears: 0,
   },
 ] as const;
 
