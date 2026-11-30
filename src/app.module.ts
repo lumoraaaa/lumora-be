@@ -35,6 +35,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module.js';
 import { FinanceModule } from './modules/finance/finance.module.js';
 import { AiModule } from './modules/ai/ai.module.js';
 import { MembersModule } from './modules/members/members.module.js';
+import { WebsiteModule } from './modules/website/website.module.js';
 
 @Module({
   imports: [
@@ -77,6 +78,7 @@ import { MembersModule } from './modules/members/members.module.js';
     FinanceModule,
     AiModule,
     MembersModule,
+    WebsiteModule,
   ],
 })
 export class AppModule {}
