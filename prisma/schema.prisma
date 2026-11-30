@@ -138,8 +138,8 @@ enum MediaAssetStatus {
 }
 
 enum ShootStatus {
-  PENDING_DEPOSIT
-  DEPOSIT_PAID
+  /// Customer chose to pay in full now; the slot is held until the payment window ends.
+  PENDING_PAYMENT
   CONFIRMED
   ASSIGNED
   IN_PROGRESS
@@ -161,8 +161,18 @@ enum RescheduleRequestStatus {
   CANCELLED
 }
 
+/// How the customer settles a booking.
+enum BookingPaymentOption {
+  /// Pay the whole price by QR right after booking.
+  PAY_NOW
+  /// Pay the whole price after the shoot (cash-on-delivery style).
+  PAY_LATER
+}
+
 enum PaymentKind {
-  DEPOSIT
+  /// Full payment made when booking (PAY_NOW).
+  PREPAY
+  /// Payment collected after the shoot, at the counter or by QR.
   FINAL
 }
 
@@ -430,7 +440,7 @@ model StudioSettings {
   openingHours          Json?
   bookingBufferMinutes  Int      @default(0)
   rescheduleCutoffHours Int      @default(0)
-  depositPolicy         String?
+  paymentPolicy         String?
   reschedulePolicy      String?
   cancellationPolicy    String?
   cancellationTiers     Json?
@@ -494,7 +504,6 @@ model ServicePackage {
   durationMinutes     Int
   deliveredPhotoCount Int
   editedPhotoCount    Int
-  depositPercent      Int
   deliveryDays        Int             @default(7)
   styleTags           String[]        @default([])
   coverImageUrl       String?
@@ -580,14 +589,12 @@ model ShootBooking {
   note                          String?
   packageNameSnapshot           String?
   priceSnapshotVnd              Int?
+  paymentOption                 BookingPaymentOption       @default(PAY_LATER)
   basePriceSnapshotVnd          Int?
-  depositSnapshotVnd            Int?
   durationSnapshotMinutes       Int?
   deliveredPhotoSnapshotCount   Int?
   editedPhotoSnapshotCount      Int?
-  depositPercentSnapshot        Int?
   bookingBufferSnapshotMinutes  Int?
-  depositPolicySnapshot         String?
   reschedulePolicySnapshot      String?
   rescheduleCutoffHoursSnapshot Int?
   cancellationPolicySnapshot    String?
