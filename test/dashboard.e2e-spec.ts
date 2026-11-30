@@ -52,7 +52,6 @@ describe('Admin dashboard accounting (e2e)', () => {
           durationMinutes: 60,
           deliveredPhotoCount: 10,
           editedPhotoCount: 3,
-          depositPercent: 25,
         },
       });
       packageId = servicePackage.id;
@@ -86,7 +85,7 @@ describe('Admin dashboard accounting (e2e)', () => {
       const cancelled = await createBooking('CANCELLED', 1_200_000, 2);
       const createPayment = async (
         bookingId: string,
-        kind: 'DEPOSIT' | 'FINAL',
+        kind: 'PREPAY' | 'FINAL',
         receivedVnd: number,
         status: 'SUCCEEDED' | 'REFUNDED' | 'LATE_PAID',
         outcome: 'SUCCEEDED' | 'LATE_PAID',
@@ -111,13 +110,7 @@ describe('Admin dashboard accounting (e2e)', () => {
         payments.push(payment.id);
         return payment;
       };
-      await createPayment(
-        shot.id,
-        'DEPOSIT',
-        500_000,
-        'SUCCEEDED',
-        'SUCCEEDED',
-      );
+      await createPayment(shot.id, 'PREPAY', 500_000, 'SUCCEEDED', 'SUCCEEDED');
       await createPayment(
         shot.id,
         'FINAL',
@@ -127,7 +120,7 @@ describe('Admin dashboard accounting (e2e)', () => {
       );
       const cancelledDeposit = await createPayment(
         cancelled.id,
-        'DEPOSIT',
+        'PREPAY',
         400_000,
         'REFUNDED',
         'SUCCEEDED',
@@ -165,7 +158,7 @@ describe('Admin dashboard accounting (e2e)', () => {
       expect(after.kpis.grossReceiptsVnd - before.kpis.grossReceiptsVnd).toBe(
         1_900_000,
       );
-      expect(after.kpis.depositsVnd - before.kpis.depositsVnd).toBe(900_000);
+      expect(after.kpis.prepaidVnd - before.kpis.prepaidVnd).toBe(900_000);
       expect(after.kpis.finalPaymentsVnd - before.kpis.finalPaymentsVnd).toBe(
         1_000_000,
       );

@@ -75,7 +75,7 @@ describe('Admin customers (e2e)', () => {
             status === 'COMPLETED'
               ? {
                   create: {
-                    kind: 'DEPOSIT',
+                    kind: 'FINAL',
                     method: 'CASH',
                     status: 'SUCCEEDED',
                     amountVnd: 2_000_000,

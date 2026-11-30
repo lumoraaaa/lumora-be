@@ -183,7 +183,7 @@ describe('Customer account (e2e)', () => {
     const day = 86_400_000;
     const make = (
       status:
-        | 'PENDING_DEPOSIT'
+        | 'PENDING_PAYMENT'
         | 'CONFIRMED'
         | 'PHOTO_SELECTION'
         | 'DELIVERED'
@@ -203,14 +203,14 @@ describe('Customer account (e2e)', () => {
           endAt: new Date(Date.now() + offset * day + 7_200_000),
           status,
           packageNameSnapshot: 'Gói tài khoản',
-          ...(status === 'PENDING_DEPOSIT'
+          ...(status === 'PENDING_PAYMENT'
             ? { holdExpiresAt: new Date(Date.now() + 600_000) }
             : {}),
         },
       });
     const confirmed = await make('CONFIRMED', 3);
     await make('CONFIRMED', 10);
-    const pending = await make('PENDING_DEPOSIT', 5);
+    const pending = await make('PENDING_PAYMENT', 5);
     const selection = await make('PHOTO_SELECTION', -5);
     const delivered = await make('DELIVERED', -12);
     await make('COMPLETED', -40);
@@ -228,7 +228,7 @@ describe('Customer account (e2e)', () => {
         ],
       ),
     ).toEqual([
-      ['PAY_DEPOSIT', pending.id],
+      ['PAY_NOW', pending.id],
       ['SELECT_PHOTOS', selection.id],
       ['REVIEW_DELIVERY', delivered.id],
     ]);

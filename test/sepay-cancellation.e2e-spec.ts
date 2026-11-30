@@ -129,7 +129,7 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
     const allDays = Object.fromEntries(
       WEEKDAYS.map((day) => [day, '04:00-07:00']),
     );
-    // ≥ 200h before: 100% of deposit back; otherwise 40%.
+    // ≥ 200h before: 100% of a prepayment back; otherwise 40%.
     const tiers = [
       { minHoursBefore: 200, refundPercent: 100 },
       { minHoursBefore: 0, refundPercent: 40 },
@@ -163,7 +163,6 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
         durationMinutes: 60,
         deliveredPhotoCount: 10,
         editedPhotoCount: 2,
-        depositPercent: 25,
         status: 'PUBLISHED',
       },
     });
@@ -278,49 +277,27 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
         startAt,
         location: 'Studio',
         idempotencyKey: `sepay-${suffix}-${key}`,
+        paymentOption: 'PAY_NOW',
       })
       .expect(201);
-    // Seed the historical deposit state explicitly. New bookings are confirmed
-    // immediately and never enter this legacy payment path.
-    const expiresAt = new Date(Date.now() + 15 * 60_000);
-    const created = await prisma.shootBooking.findUniqueOrThrow({
-      where: { id: booking.body.id },
+    expect(booking.body).toMatchObject({
+      status: 'PENDING_PAYMENT',
+      paymentOption: 'PAY_NOW',
     });
-    await prisma.shootBooking.update({
-      where: { id: booking.body.id },
-      data: {
-        status: 'PENDING_DEPOSIT',
-        depositSnapshotVnd: 500_000,
-        depositPercentSnapshot: 25,
-        cancellationTiersSnapshot: [
-          { minHoursBefore: 200, refundPercent: 100 },
-          { minHoursBefore: 0, refundPercent: 40 },
-        ],
-        holdExpiresAt: expiresAt,
-        hold: {
-          create: {
-            resourceKey: `PHOTOGRAPHER:${created.photographerId}`,
-            startAt: new Date(booking.body.startAt),
-            endAt: new Date(booking.body.endAt),
-            expiresAt,
-          },
-        },
-      },
-    });
-    const deposit = await customer
-      .post(`/api/v1/bookings/${booking.body.id}/payments/deposit`)
+    const prepay = await customer
+      .post(`/api/v1/bookings/${booking.body.id}/payments/prepay`)
       .expect(201);
     if (pay) {
       const result = await webhook(
         transfer(
           'in',
-          deposit.body.amountVnd,
-          `NGUYEN VAN A chuyen tien ${deposit.body.transfer.content}`,
+          prepay.body.amountVnd,
+          `NGUYEN VAN A chuyen tien ${prepay.body.transfer.content}`,
         ),
       ).expect(200);
       expect(result.body.outcome).toBe('MATCHED_PAYMENT');
     }
-    return { booking: booking.body, deposit: deposit.body };
+    return { booking: booking.body, prepay: prepay.body };
   }
 
   it('opens a full VietQR after shooting and settles only the matching bank transfer', async () => {
@@ -337,7 +314,7 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
       })
       .expect(201);
     expect(booking.body.status).toBe('CONFIRMED');
-    expect(booking.body.depositSnapshotVnd).toBe(0);
+    expect(booking.body.paymentOption).toBe('PAY_LATER');
     const id = booking.body.id as string;
     await staff.post(`/api/v1/staff/payments/bookings/${id}/qr`).expect(400);
     const now = Date.now();
@@ -400,35 +377,35 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
   it('creates SePay transfer instructions and verifies webhooks once', async () => {
     const customer = await login('customer');
     const other = await login('other');
-    const { booking, deposit } = await bookAndPay(
+    const { booking, prepay } = await bookAndPay(
       customer,
       dayAt(10, '04:00'),
       'one',
       false,
     );
-    expect(deposit.method).toBe('SEPAY');
-    expect(deposit.provider).toBe('SEPAY');
-    expect(deposit.transfer.content).toMatch(/^LMR[A-Z0-9]{10}$/);
-    expect(deposit.transfer.accountNumber).toBe(ACCOUNT);
-    expect(deposit.transfer.qrImageUrl).toContain('qr.sepay.vn/img');
-    expect(deposit.transfer.qrImageUrl).toContain(
-      `des=${deposit.transfer.content}`,
+    expect(prepay.method).toBe('SEPAY');
+    expect(prepay.provider).toBe('SEPAY');
+    expect(prepay.transfer.content).toMatch(/^LMR[A-Z0-9]{10}$/);
+    expect(prepay.transfer.accountNumber).toBe(ACCOUNT);
+    expect(prepay.transfer.qrImageUrl).toContain('qr.sepay.vn/img');
+    expect(prepay.transfer.qrImageUrl).toContain(
+      `des=${prepay.transfer.content}`,
     );
-    expect(deposit.amountVnd).toBe(500_000);
+    expect(prepay.amountVnd).toBe(2_000_000);
     const listed = await customer
       .get(`/api/v1/bookings/${booking.id}/payments`)
       .expect(200);
     expect(listed.body.provider).toBe('SEPAY');
     expect(listed.body.payments[0].transfer.content).toBe(
-      deposit.transfer.content,
+      prepay.transfer.content,
     );
     await other.get(`/api/v1/bookings/${booking.id}/payments`).expect(404);
 
     const body = transfer(
       'in',
-      500_000,
+      2_000_000,
       // Bank apps often lower-case content and add noise around the code.
-      `MBVCB.123.${deposit.transfer.content.toLowerCase()}.CT tu 0011`,
+      `MBVCB.123.${prepay.transfer.content.toLowerCase()}.CT tu 0011`,
     );
     await webhook(body, { signature: `sha256=${'0'.repeat(64)}` }).expect(401);
     await webhook(body, {
@@ -436,7 +413,7 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
     }).expect(401);
     expect(
       (await customer.get(`/api/v1/bookings/${booking.id}`)).body.status,
-    ).toBe('PENDING_DEPOSIT');
+    ).toBe('PENDING_PAYMENT');
 
     const accepted = await webhook(body).expect(200);
     expect(accepted.body).toMatchObject({
@@ -448,18 +425,18 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
     expect(repeated.body).toMatchObject({ success: true, duplicate: true });
     expect(
       (await customer.get(`/api/v1/bookings/${booking.id}`)).body.status,
-    ).toBe('DEPOSIT_PAID');
+    ).toBe('CONFIRMED');
     const payment = await prisma.payment.findUniqueOrThrow({
-      where: { id: deposit.id },
+      where: { id: prepay.id },
       include: { transactions: true },
     });
     expect(payment.status).toBe('SUCCEEDED');
-    expect(payment.receivedVnd).toBe(500_000);
+    expect(payment.receivedVnd).toBe(2_000_000);
     expect(payment.transactions).toHaveLength(1);
 
-    // A second transfer for an already paid deposit is kept for review.
+    // A second transfer for an already paid booking is kept for review.
     const twice = await webhook(
-      transfer('in', 500_000, deposit.transfer.content),
+      transfer('in', 2_000_000, prepay.transfer.content),
     ).expect(200);
     expect(twice.body.outcome).toBe('NEEDS_REVIEW');
 
@@ -470,7 +447,7 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
     expect(
       (
         await webhook(
-          transfer('in', 500_000, deposit.transfer.content, {
+          transfer('in', 2_000_000, prepay.transfer.content, {
             accountNumber: '999999999',
           }),
         )
@@ -485,9 +462,9 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
     expect(quote.body).toMatchObject({
       allowed: true,
       refundPercent: 100,
-      paidVnd: 500_000,
+      paidVnd: 2_000_000,
       feeVnd: 0,
-      refundVnd: 500_000,
+      refundVnd: 2_000_000,
       requiresRefundAccount: true,
     });
     await customer
@@ -521,19 +498,19 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
       cancelledBy: 'CUSTOMER',
       cancellationRefundPercent: 100,
       cancellationFeeVnd: 0,
-      cancellationRefundVnd: 500_000,
+      cancellationRefundVnd: 2_000_000,
     });
     const afterCancel = await customer
       .get(`/api/v1/bookings/${booking.id}/payments`)
       .expect(200);
     expect(afterCancel.body.remainingVnd).toBe(0);
     const paid = afterCancel.body.payments.find(
-      (item: { id: string }) => item.id === deposit.id,
+      (item: { id: string }) => item.id === prepay.id,
     );
     expect(paid.status).toBe('REFUND_PENDING');
     expect(paid.refunds[0]).toMatchObject({
       status: 'PENDING',
-      amountVnd: 500_000,
+      amountVnd: 2_000_000,
       recipientBankCode: 'Vietcombank',
       recipientAccountNumber: '0011002233',
       recipientAccountName: 'NGUYEN VAN DUC',
@@ -560,11 +537,11 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
     expect(listedRefund.transfer.qrImageUrl).toContain('acc=998877');
 
     const short = await webhook(
-      transfer('out', 499_000, `HOAN TIEN ${refundCode}`),
+      transfer('out', 1_999_000, `HOAN TIEN ${refundCode}`),
     ).expect(200);
     expect(short.body.outcome).toBe('NEEDS_REVIEW');
     const done = await webhook(
-      transfer('out', 500_000, `HOAN TIEN ${refundCode}`),
+      transfer('out', 2_000_000, `HOAN TIEN ${refundCode}`),
     ).expect(200);
     expect(done.body.outcome).toBe('MATCHED_REFUND');
     const refund = await prisma.refund.findUniqueOrThrow({
@@ -575,7 +552,7 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
     expect(refund.method).toBe('SEPAY');
     expect(refund.payment.status).toBe('REFUNDED');
     const again = await webhook(
-      transfer('out', 500_000, `HOAN TIEN ${refundCode}`),
+      transfer('out', 2_000_000, `HOAN TIEN ${refundCode}`),
     ).expect(200);
     expect(again.body.outcome).toBe('NEEDS_REVIEW');
     await admin
@@ -592,14 +569,18 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
       .expect(400);
   });
 
-  it('keeps the policy fee from the deposit and refunds extra payments in full', async () => {
+  it('refunds a prepaid booking by the studio cancellation tier', async () => {
     const customer = await login('customer');
     const admin = await login('admin');
-    const { booking, deposit } = await bookAndPay(
+    const { booking, prepay } = await bookAndPay(
       customer,
       dayAt(5, '04:00'),
       'two',
     );
+    expect(
+      (await customer.get(`/api/v1/bookings/${booking.id}`)).body.status,
+    ).toBe('CONFIRMED');
+    // Nothing is left to collect after a full prepayment.
     await admin
       .post(`/api/v1/admin/payments/bookings/${booking.id}/final`)
       .send({
@@ -607,16 +588,16 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
         method: 'CASH',
         evidenceReference: `PT-${suffix}`,
       })
-      .expect(201);
+      .expect(400);
     const quote = await customer
       .get(`/api/v1/bookings/${booking.id}/cancellation-quote`)
       .expect(200);
-    // 40% of the 500k deposit back → fee 300k; the 300k extra is refunded.
+    // Less than 200h before the shoot: 40% of the 2,000,000 back.
     expect(quote.body).toMatchObject({
       refundPercent: 40,
-      paidVnd: 800_000,
-      feeVnd: 300_000,
-      refundVnd: 500_000,
+      paidVnd: 2_000_000,
+      feeVnd: 1_200_000,
+      refundVnd: 800_000,
     });
     expect(quote.body.policyLines).toHaveLength(2);
     const cancelled = await customer
@@ -630,34 +611,24 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
         },
       })
       .expect(201);
-    expect(cancelled.body.cancellationFeeVnd).toBe(300_000);
+    expect(cancelled.body.cancellationFeeVnd).toBe(1_200_000);
     const refunds = await prisma.refund.findMany({
       where: { payment: { bookingId: booking.id } },
-      include: { payment: true },
     });
-    expect(refunds).toHaveLength(2);
-    const finalRefund = refunds.find((item) => item.payment.kind === 'FINAL')!;
-    const depositRefund = refunds.find(
-      (item) => item.paymentId === deposit.id,
-    )!;
-    expect(finalRefund.amountVnd).toBe(300_000);
-    expect(finalRefund.method).toBe('BANK_TRANSFER');
-    expect(depositRefund.amountVnd).toBe(200_000);
-    await admin
-      .post(`/api/v1/admin/payments/refunds/${finalRefund.id}/complete`)
-      .send({ method: 'CASH', evidenceReference: `PC-${suffix}` })
-      .expect(201);
-    await webhook(transfer('out', 200_000, depositRefund.transferCode!)).expect(
+    expect(refunds).toHaveLength(1);
+    expect(refunds[0]).toMatchObject({
+      paymentId: prepay.id,
+      amountVnd: 800_000,
+      method: 'SEPAY',
+    });
+    await webhook(transfer('out', 800_000, refunds[0].transferCode!)).expect(
       200,
     );
-    const payments = await prisma.payment.findMany({
-      where: { bookingId: booking.id },
-    });
-    // Final payment fully refunded; deposit keeps the 300k fee.
-    expect(payments.find((p) => p.kind === 'FINAL')!.status).toBe('REFUNDED');
-    expect(payments.find((p) => p.kind === 'DEPOSIT')!.status).toBe(
-      'SUCCEEDED',
-    );
+    // The studio keeps the 1,200,000 fee, so the payment is not fully refunded.
+    expect(
+      (await prisma.payment.findUniqueOrThrow({ where: { id: prepay.id } }))
+        .status,
+    ).toBe('SUCCEEDED');
     await customer
       .post(`/api/v1/bookings/${booking.id}/cancel`)
       .send({ reason: 'again' })
@@ -687,11 +658,11 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
     expect(cancelled.body).toMatchObject({
       status: 'CANCELLED',
       cancelledBy: 'STUDIO',
-      cancellationRefundVnd: 500_000,
+      cancellationRefundVnd: 2_000_000,
     });
     // Admin-created refunds may wait for the customer's bank account.
     const waiting = await prisma.refund.findFirstOrThrow({
-      where: { paymentId: studio.deposit.id },
+      where: { paymentId: studio.prepay.id },
     });
     expect(waiting.recipientAccountNumber).toBeNull();
     await customer
@@ -703,7 +674,7 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
       })
       .expect(200);
 
-    // Pending deposit, customer cancels, then the transfer arrives late.
+    // Unpaid PAY_NOW booking, customer cancels, then the transfer arrives late.
     const late = await bookAndPay(customer, dayAt(10, '05:00'), 'four', false);
     const lateQuote = await customer
       .get(`/api/v1/bookings/${late.booking.id}/cancellation-quote`)
@@ -714,17 +685,17 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
       .send({ reason: 'Không cần nữa' })
       .expect(201);
     const lateMoney = await webhook(
-      transfer('in', 500_000, late.deposit.transfer.content),
+      transfer('in', 2_000_000, late.prepay.transfer.content),
     ).expect(200);
     expect(lateMoney.body.outcome).toBe('NEEDS_REVIEW');
     const latePayment = await prisma.payment.findUniqueOrThrow({
-      where: { id: late.deposit.id },
+      where: { id: late.prepay.id },
     });
     expect(latePayment.status).toBe('LATE_PAID');
     const request = await admin
-      .post(`/api/v1/admin/payments/${late.deposit.id}/refund-requests`)
+      .post(`/api/v1/admin/payments/${late.prepay.id}/refund-requests`)
       .send({
-        amountVnd: 500_000,
+        amountVnd: 2_000_000,
         reason: 'Tiền đến sau khi hủy',
         refundAccount: {
           bankCode: 'BIDV',
@@ -735,16 +706,16 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
       .expect(201);
     expect(request.body.transfer.qrImageUrl).toContain('bank=BIDV');
     await admin
-      .post(`/api/v1/admin/payments/${late.deposit.id}/refund-requests`)
+      .post(`/api/v1/admin/payments/${late.prepay.id}/refund-requests`)
       .send({ amountVnd: 1, reason: 'too much' })
       .expect(400);
-    await webhook(transfer('out', 500_000, request.body.transferCode)).expect(
+    await webhook(transfer('out', 2_000_000, request.body.transferCode)).expect(
       200,
     );
     expect(
       (
         await prisma.payment.findUniqueOrThrow({
-          where: { id: late.deposit.id },
+          where: { id: late.prepay.id },
         })
       ).status,
     ).toBe('REFUNDED');

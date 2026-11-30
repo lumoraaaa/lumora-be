@@ -100,7 +100,6 @@ describe('Customer booking and hold (e2e)', () => {
         durationMinutes: 60,
         deliveredPhotoCount: 10,
         editedPhotoCount: 2,
-        depositPercent: 30,
         status: 'PUBLISHED',
       },
     });
@@ -197,7 +196,7 @@ describe('Customer booking and hold (e2e)', () => {
     await app.close();
   });
 
-  it('confirms a new booking immediately, locks its slot, and cancels without a deposit', async () => {
+  it('confirms a new booking immediately, locks its slot, and cancels without a fee when paying later', async () => {
     const server = app.getHttpServer();
     const customer = request.agent(server);
     const other = request.agent(server);
@@ -231,8 +230,7 @@ describe('Customer booking and hold (e2e)', () => {
     expect(first.body).toMatchObject({
       status: 'CONFIRMED',
       priceSnapshotVnd: 1_250_000,
-      depositSnapshotVnd: 0,
-      depositPercentSnapshot: 0,
+      paymentOption: 'PAY_LATER',
       holdExpiresAt: null,
     });
     expect(first.body.addOns[0].priceSnapshotVnd).toBe(250_000);
@@ -260,7 +258,7 @@ describe('Customer booking and hold (e2e)', () => {
       .expect(200);
     expect(quote.body).toMatchObject({
       allowed: true,
-      depositVnd: 0,
+      paidVnd: 0,
       feeVnd: 0,
       refundVnd: 0,
     });
@@ -281,6 +279,166 @@ describe('Customer booking and hold (e2e)', () => {
     expect(replacement.body.status).toBe('CONFIRMED');
     await other
       .post(`/api/v1/bookings/${replacement.body.id}/cancel`)
+      .send({ reason: 'Nhường lịch' })
+      .expect(201);
+  });
+
+  it('holds a PAY_NOW booking for 30 minutes and confirms it once paid in full', async () => {
+    const server = app.getHttpServer();
+    const customer = request.agent(server);
+    const other = request.agent(server);
+    for (const [agent, name] of [
+      [customer, 'a'],
+      [other, 'b'],
+    ] as const)
+      await agent
+        .post('/api/v1/auth/login')
+        .send({ email: email(name), password })
+        .expect(200);
+    const payNow = await customer
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt,
+        location: 'Studio',
+        idempotencyKey: `test-${suffix}-pay-now`,
+        paymentOption: 'PAY_NOW',
+      })
+      .expect(201);
+    expect(payNow.body).toMatchObject({
+      status: 'PENDING_PAYMENT',
+      paymentOption: 'PAY_NOW',
+      priceSnapshotVnd: 1_000_000,
+    });
+    const holdMs = new Date(payNow.body.holdExpiresAt).getTime() - Date.now();
+    expect(holdMs).toBeGreaterThan(29 * 60_000);
+    expect(holdMs).toBeLessThanOrEqual(30 * 60_000);
+    // The slot is held while the customer pays.
+    await other
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt,
+        location: 'Studio',
+        idempotencyKey: `test-${suffix}-blocked`,
+      })
+      .expect(409);
+    await customer
+      .post(`/api/v1/bookings/${payNow.body.id}/reschedule`)
+      .send({ requestedStartAt: startAt, reason: 'Đổi giờ' })
+      .expect(400);
+
+    const prepay = await customer
+      .post(`/api/v1/bookings/${payNow.body.id}/payments/prepay`)
+      .expect(201);
+    expect(prepay.body).toMatchObject({
+      kind: 'PREPAY',
+      amountVnd: 1_000_000,
+      status: 'PENDING',
+    });
+    expect(
+      (
+        await customer
+          .post(`/api/v1/bookings/${payNow.body.id}/payments/prepay`)
+          .expect(201)
+      ).body.id,
+    ).toBe(prepay.body.id);
+    const event = {
+      eventId: `test-${suffix}-prepay`,
+      paymentId: prepay.body.id as string,
+      amountVnd: 1_000_000,
+      result: 'SUCCEEDED' as const,
+    };
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    await request(server)
+      .post('/api/v1/payment-webhooks/sandbox')
+      .set('x-lumora-timestamp', timestamp)
+      .set('x-lumora-signature', signSandboxWebhook(timestamp, event))
+      .send(event)
+      .expect(201);
+    const paid = await customer
+      .get(`/api/v1/bookings/${payNow.body.id}`)
+      .expect(200);
+    expect(paid.body).toMatchObject({
+      status: 'CONFIRMED',
+      holdExpiresAt: null,
+    });
+    expect(
+      (await customer.get(`/api/v1/bookings/${payNow.body.id}/payments`)).body
+        .remainingVnd,
+    ).toBe(0);
+    const quote = await customer
+      .get(`/api/v1/bookings/${payNow.body.id}/cancellation-quote`)
+      .expect(200);
+    expect(quote.body.paidVnd).toBe(1_000_000);
+    expect(quote.body.policyLines.length).toBeGreaterThan(0);
+    await customer
+      .post(`/api/v1/bookings/${payNow.body.id}/cancel`)
+      .send({
+        reason: 'Đổi kế hoạch',
+        refundAccount: {
+          bankCode: 'Vietcombank',
+          accountNumber: '00112233',
+          accountName: 'Nguyen Van A',
+        },
+      })
+      .expect(201);
+
+    // Unpaid PAY_NOW bookings expire and release the slot.
+    const unpaid = await other
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt,
+        location: 'Studio',
+        idempotencyKey: `test-${suffix}-unpaid`,
+        paymentOption: 'PAY_NOW',
+      })
+      .expect(201);
+    const unpaidPayment = await other
+      .post(`/api/v1/bookings/${unpaid.body.id}/payments/prepay`)
+      .expect(201);
+    await prisma.shootBooking.update({
+      where: { id: unpaid.body.id },
+      data: { holdExpiresAt: new Date(Date.now() - 1000) },
+    });
+    expect(
+      (await other.get(`/api/v1/bookings/${unpaid.body.id}`).expect(200)).body
+        .status,
+    ).toBe('EXPIRED');
+    expect(
+      (
+        await prisma.payment.findUniqueOrThrow({
+          where: { id: unpaidPayment.body.id },
+        })
+      ).status,
+    ).toBe('EXPIRED');
+    expect(
+      (
+        await prisma.resourceHold.findUniqueOrThrow({
+          where: { bookingId: unpaid.body.id },
+        })
+      ).releasedAt,
+    ).not.toBeNull();
+    await other
+      .post(`/api/v1/bookings/${unpaid.body.id}/payments/prepay`)
+      .expect(400);
+    const later = await other
+      .post('/api/v1/bookings')
+      .send({
+        packageId,
+        startAt,
+        location: 'Studio',
+        idempotencyKey: `test-${suffix}-after-expiry`,
+      })
+      .expect(201);
+    expect(later.body.status).toBe('CONFIRMED');
+    // Pay-later bookings have no prepayment.
+    await other
+      .post(`/api/v1/bookings/${later.body.id}/payments/prepay`)
+      .expect(400);
+    await other
+      .post(`/api/v1/bookings/${later.body.id}/cancel`)
       .send({ reason: 'Nhường lịch' })
       .expect(201);
   });
@@ -433,7 +591,6 @@ describe('Customer booking and hold (e2e)', () => {
       customerPhone: '0901234567',
       priceSnapshotVnd: 1_250_000,
       basePriceSnapshotVnd: 1_000_000,
-      depositSnapshotVnd: 0,
     });
     await admin
       .post('/api/v1/admin/bookings')

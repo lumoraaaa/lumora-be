@@ -152,7 +152,6 @@ describe('Phase 1 workflow (e2e)', () => {
         durationMinutes: 60,
         deliveredPhotoCount: 10,
         editedPhotoCount: 5,
-        depositPercent: 30,
       })
       .expect(201);
     await request(server).get(`/api/v1/packages/${packageSlug}`).expect(404);

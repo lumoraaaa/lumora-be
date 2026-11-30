@@ -149,7 +149,6 @@ describe('AI assistant (e2e)', () => {
         durationMinutes: 60,
         deliveredPhotoCount: 12,
         editedPhotoCount: 3,
-        depositPercent: 30,
         status: 'PUBLISHED',
       },
     });
