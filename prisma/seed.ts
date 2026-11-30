@@ -3,6 +3,9 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 import { hashPassword } from '../src/modules/auth/password.js';
 
+const PAYMENT_POLICY =
+  'Khi đặt lịch, bạn chọn thanh toán ngay toàn bộ bằng mã QR (lịch được giữ 30 phút) hoặc thanh toán toàn bộ sau buổi chụp. Lumora không thu tiền cọc.';
+
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error('DATABASE_URL is required');
 const prisma = new PrismaClient({
@@ -27,9 +30,17 @@ async function main() {
         friday: '09:00-18:00',
         saturday: '09:00-18:00',
       },
-      depositPolicy: 'Thanh toán sau buổi chụp theo hướng dẫn trong lịch hẹn.',
+      paymentPolicy: PAYMENT_POLICY,
     },
     update: {},
+  });
+  // Studios seeded before payment options keep their old wording otherwise.
+  await prisma.studioSettings.updateMany({
+    where: {
+      id: 'lumora',
+      paymentPolicy: 'Thanh toán sau buổi chụp theo hướng dẫn trong lịch hẹn.',
+    },
+    data: { paymentPolicy: PAYMENT_POLICY },
   });
   await prisma.studioSettings.updateMany({
     where: {
@@ -86,7 +97,6 @@ async function main() {
       durationMinutes: 90,
       deliveredPhotoCount: 30,
       editedPhotoCount: 5,
-      depositPercent: 30,
       styleTags: ['tối giản', 'chân dung'],
       coverImageUrl: `${demoAssetOrigin}/demo/ai-portrait-ivory.jpg`,
     },
@@ -99,7 +109,6 @@ async function main() {
       durationMinutes: 120,
       deliveredPhotoCount: 60,
       editedPhotoCount: 10,
-      depositPercent: 30,
       styleTags: ['gia đình', 'tự nhiên'],
       coverImageUrl: `${demoAssetOrigin}/demo/ai-family-warm.jpg`,
     },
@@ -112,7 +121,6 @@ async function main() {
       durationMinutes: 120,
       deliveredPhotoCount: 50,
       editedPhotoCount: 10,
-      depositPercent: 30,
       styleTags: ['thương hiệu', 'profile'],
       coverImageUrl: `${demoAssetOrigin}/demo/ai-brand-founder.jpg`,
     },
@@ -125,7 +133,6 @@ async function main() {
       durationMinutes: 150,
       deliveredPhotoCount: 80,
       editedPhotoCount: 20,
-      depositPercent: 30,
       styleTags: ['concept', 'editorial'],
       coverImageUrl: `${demoAssetOrigin}/demo/web-portrait-monochrome.jpg`,
     },
@@ -138,7 +145,6 @@ async function main() {
       durationMinutes: 150,
       deliveredPhotoCount: 90,
       editedPhotoCount: 15,
-      depositPercent: 30,
       styleTags: ['gia đình', 'nhiều thế hệ'],
       coverImageUrl: `${demoAssetOrigin}/demo/web-family-five.jpg`,
     },
@@ -151,7 +157,6 @@ async function main() {
       durationMinutes: 120,
       deliveredPhotoCount: 60,
       editedPhotoCount: 12,
-      depositPercent: 30,
       styleTags: ['mẹ bầu', 'studio'],
       coverImageUrl: `${demoAssetOrigin}/demo/ai-maternity-ivory.jpg`,
     },
@@ -164,7 +169,6 @@ async function main() {
       durationMinutes: 240,
       deliveredPhotoCount: 180,
       editedPhotoCount: 30,
-      depositPercent: 30,
       styleTags: ['sự kiện', 'phóng sự'],
       coverImageUrl: `${demoAssetOrigin}/demo/ai-wedding-reception.jpg`,
     },
@@ -177,7 +181,6 @@ async function main() {
       durationMinutes: 360,
       deliveredPhotoCount: 250,
       editedPhotoCount: 40,
-      depositPercent: 30,
       styleTags: ['sự kiện', 'doanh nghiệp'],
       coverImageUrl: `${demoAssetOrigin}/demo/ai-studio-bts.jpg`,
     },

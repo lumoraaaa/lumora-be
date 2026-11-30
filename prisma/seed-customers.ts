@@ -41,7 +41,12 @@ const customers = [
     tags: [],
     joinedDaysAgo: 12,
     bookings: [
-      { daysFromNow: 4, status: 'DEPOSIT_PAID' as const, price: 2_500_000 },
+      {
+        daysFromNow: 4,
+        status: 'CONFIRMED' as const,
+        price: 2_500_000,
+        prepaid: true,
+      },
     ],
   },
   {
@@ -90,13 +95,11 @@ async function main() {
     for (const [n, item] of sample.bookings.entries()) {
       const startAt = new Date(Date.now() + item.daysFromNow * DAY);
       startAt.setUTCHours(2, 0, 0, 0);
-      const deposit = Math.round(item.price * 0.3);
-      const paid =
-        item.status === 'COMPLETED'
-          ? item.price
-          : ['CONFIRMED', 'DEPOSIT_PAID', 'CANCELLED'].includes(item.status)
-            ? deposit
-            : 0;
+      // Prepaid (PAY_NOW) bookings are paid in full when booked; the others
+      // pay after the shoot. Cancelled demo bookings were prepaid.
+      const prepaid =
+        ('prepaid' in item && item.prepaid) || item.status === 'CANCELLED';
+      const paid = prepaid || item.status === 'COMPLETED' ? item.price : 0;
       const booking = await prisma.shootBooking.create({
         data: {
           code: `LM-DEMO${index + 1}${n + 1}`,
@@ -111,7 +114,7 @@ async function main() {
           status: item.status,
           packageNameSnapshot: 'Gói demo',
           priceSnapshotVnd: item.price,
-          depositSnapshotVnd: deposit,
+          paymentOption: prepaid ? 'PAY_NOW' : 'PAY_LATER',
           deliveryDaysSnapshot: 7,
           deliveryDueAt: new Date(startAt.getTime() + 7 * DAY),
           ...(item.status === 'CANCELLED'
@@ -124,7 +127,7 @@ async function main() {
         await prisma.payment.create({
           data: {
             bookingId: booking.id,
-            kind: item.status === 'COMPLETED' ? 'FINAL' : 'DEPOSIT',
+            kind: prepaid ? 'PREPAY' : 'FINAL',
             method: 'CASH',
             status: item.status === 'CANCELLED' ? 'REFUNDED' : 'SUCCEEDED',
             amountVnd: paid,
@@ -135,7 +138,7 @@ async function main() {
                     create: {
                       amountVnd: Math.round(paid / 2),
                       method: 'CASH',
-                      reason: 'Hoàn 50% cọc theo chính sách hủy (demo).',
+                      reason: 'Hoàn 50% theo chính sách hủy (demo).',
                       completedAt: new Date(),
                     },
                   },
