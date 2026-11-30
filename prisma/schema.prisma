@@ -19,6 +19,16 @@ enum UserStatus {
   SUSPENDED
 }
 
+enum MemberAuditAction {
+  INVITED
+  INVITE_RESENT
+  INVITE_CANCELLED
+  ROLE_CHANGED
+  SUSPENDED
+  REACTIVATED
+  SESSIONS_REVOKED
+}
+
 enum AuthTokenPurpose {
   PASSWORD_RESET
   STAFF_INVITE
@@ -249,6 +259,8 @@ model User {
   supportMessages    SupportMessage[]
   supportEvents      SupportTicketEvent[]
   aiConversations    AiConversation[]
+  memberEventsActed  MemberAuditEvent[]   @relation("MemberAuditActor")
+  memberEvents       MemberAuditEvent[]   @relation("MemberAuditTarget")
   createdAt          DateTime             @default(now())
   updatedAt          DateTime             @updatedAt
 
@@ -1260,4 +1272,22 @@ model AiRetrievalLog {
 
   @@index([source, createdAt])
   @@index([resultCount, createdAt])
+}
+
+/// Who changed which studio member's access, kept for the members screen.
+model MemberAuditEvent {
+  id          String            @id @default(uuid()) @db.Uuid
+  actorId     String?           @db.Uuid
+  actor       User?             @relation("MemberAuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  targetId    String?           @db.Uuid
+  target      User?             @relation("MemberAuditTarget", fields: [targetId], references: [id], onDelete: SetNull)
+  /// Snapshot so the entry stays readable after a cancelled invite is deleted.
+  targetEmail String
+  targetName  String
+  action      MemberAuditAction
+  detail      String?
+  createdAt   DateTime          @default(now())
+
+  @@index([targetId, createdAt])
+  @@index([createdAt])
 }
