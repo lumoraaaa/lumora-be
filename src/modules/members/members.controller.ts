@@ -20,16 +20,25 @@ import {
   SetMemberStatusDto,
 } from './members.dto.js';
 import { MembersService } from './members.service.js';
+import { PermissionsService } from './permissions.service.js';
 
 @ApiTags('members')
 @Controller('admin/members')
 @Roles('ADMIN')
 export class AdminMembersController {
-  constructor(private readonly members: MembersService) {}
+  constructor(
+    private readonly members: MembersService,
+    private readonly permissions: PermissionsService,
+  ) {}
 
   @Get()
   list(@Query() query: MemberTableQueryDto) {
     return this.members.list(query);
+  }
+
+  @Get('permissions')
+  matrix() {
+    return this.permissions.matrix();
   }
 
   @Get('audit')
