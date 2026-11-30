@@ -12,22 +12,17 @@ vi.hoisted(() => {
 });
 
 const { AppModule } = await import('../src/app.module.js');
-const { AuthRateLimitService } = await import(
-  '../src/modules/auth/auth-rate-limit.service.js'
-);
+const { AuthRateLimitService } =
+  await import('../src/modules/auth/auth-rate-limit.service.js');
 const { hashPassword } = await import('../src/modules/auth/password.js');
-const { PrismaService } = await import(
-  '../src/modules/database/prisma.service.js'
-);
-const { AiSettingsService } = await import(
-  '../src/modules/ai/ai-settings.service.js'
-);
-const { AiLimitsService } = await import(
-  '../src/modules/ai/ai-limits.service.js'
-);
-const { FakeProvider } = await import(
-  '../src/modules/ai/providers/fake.provider.js'
-);
+const { PrismaService } =
+  await import('../src/modules/database/prisma.service.js');
+const { AiSettingsService } =
+  await import('../src/modules/ai/ai-settings.service.js');
+const { AiLimitsService } =
+  await import('../src/modules/ai/ai-limits.service.js');
+const { FakeProvider } =
+  await import('../src/modules/ai/providers/fake.provider.js');
 type FakeStep = import('../src/modules/ai/providers/fake.provider.js').FakeStep;
 type LlmRequest =
   import('../src/modules/ai/providers/llm-provider.js').LlmRequest;
@@ -498,6 +493,26 @@ describe('AI assistant (e2e)', () => {
     expect(view.body.providers.map((p: { id: string }) => p.id)).toContain(
       'anthropic',
     );
+    expect(
+      view.body.providers.find((p: { id: string }) => p.id === 'openai'),
+    ).toMatchObject({
+      configured: false,
+      defaultModel: 'gpt-6-luna',
+      models: expect.arrayContaining(['gpt-6-luna']),
+    });
+    // Switching provider without a model picks that provider's default.
+    const switched = await admin
+      .patch('/api/v1/admin/ai/settings')
+      .send({ provider: 'openai' })
+      .expect(200);
+    expect(switched.body).toMatchObject({
+      provider: 'openai',
+      model: 'gpt-6-luna',
+    });
+    expect(
+      (await request(app.getHttpServer()).get('/api/v1/ai/status')).body
+        .enabled,
+    ).toBe(false);
     await admin
       .patch('/api/v1/admin/ai/settings')
       .send({ enabled: false, provider: 'fake', model: 'fake' })
@@ -560,7 +575,9 @@ describe('AI assistant (e2e)', () => {
       .post(`/api/v1/ai/conversations/${id}/messages`)
       .send({ text: 'x'.repeat(1001) })
       .expect(400);
-    await (await login('customer'))
+    await (
+      await login('customer')
+    )
       .get('/api/v1/admin/ai/settings')
       .expect(403);
     await prisma.aiSettings.deleteMany({});
