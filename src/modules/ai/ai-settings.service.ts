@@ -9,10 +9,16 @@ import type { AiRuntimeSettings } from './ai.types.js';
 import { AnthropicProvider } from './providers/anthropic.provider.js';
 import { FakeProvider } from './providers/fake.provider.js';
 import type { LlmProvider } from './providers/llm-provider.js';
-import { DEFAULT_MODEL_PRICES, readModelPrices } from './providers/pricing.js';
+import { OpenAiProvider } from './providers/openai.provider.js';
+import {
+  DEFAULT_MODEL_PRICES,
+  PROVIDER_MODELS,
+  readModelPrices,
+  type ChatProviderId,
+} from './providers/pricing.js';
 import type { UpdateAiSettingsDto } from './ai.dto.js';
 
-const PROVIDERS = ['anthropic', 'fake'] as const;
+const PROVIDERS: ChatProviderId[] = ['anthropic', 'openai', 'fake'];
 
 @Injectable()
 export class AiSettingsService {
@@ -27,6 +33,10 @@ export class AiSettingsService {
       anthropic: new AnthropicProvider(
         this.ai.AI_ANTHROPIC_API_KEY,
         this.ai.AI_ANTHROPIC_BASE_URL,
+      ),
+      openai: new OpenAiProvider(
+        this.ai.AI_OPENAI_API_KEY,
+        this.ai.AI_OPENAI_BASE_URL,
       ),
       fake: new FakeProvider(),
     };
@@ -51,9 +61,7 @@ export class AiSettingsService {
       enabled: this.ai.AI_CHAT_ENABLED && (row?.enabled ?? true),
       guestEnabled: row?.guestEnabled ?? true,
       provider: row?.provider ?? this.ai.AI_CHAT_PROVIDER,
-      model:
-        row?.model ??
-        (this.ai.AI_CHAT_PROVIDER === 'fake' ? 'fake' : this.ai.AI_CHAT_MODEL),
+      model: row?.model ?? this.defaultModel(this.ai.AI_CHAT_PROVIDER),
       temperature: row?.temperature ?? 0.3,
       maxOutputTokens: row?.maxOutputTokens ?? 700,
       maxToolCallsPerTurn: row?.maxToolCallsPerTurn ?? 6,
@@ -87,14 +95,33 @@ export class AiSettingsService {
       providers: PROVIDERS.filter((id) => this.provider(id)).map((id) => ({
         id,
         configured: this.provider(id)!.configured,
+        defaultModel: this.defaultModel(id),
+        models: PROVIDER_MODELS[id].models,
       })),
       updatedAt: row?.updatedAt ?? null,
     };
   }
 
+  /** The env model applies to the env provider; others use their own default. */
+  defaultModel(provider: string): string {
+    if (provider === this.ai.AI_CHAT_PROVIDER && this.ai.AI_CHAT_MODEL)
+      return this.ai.AI_CHAT_MODEL;
+    return (
+      PROVIDER_MODELS[provider as ChatProviderId]?.defaultModel ??
+      PROVIDER_MODELS.anthropic.defaultModel
+    );
+  }
+
   async update(userId: string, dto: UpdateAiSettingsDto) {
     if (dto.provider !== undefined && !this.provider(dto.provider))
       throw new BadRequestException('Nhà cung cấp AI không khả dụng.');
+    // Switching provider without naming a model must not keep the old
+    // vendor's model id (e.g. a Claude model sent to OpenAI).
+    if (dto.provider !== undefined && dto.model === undefined) {
+      const current = await this.get();
+      if (current.provider !== dto.provider)
+        dto = { ...dto, model: this.defaultModel(dto.provider) };
+    }
     if (dto.modelPricing !== undefined) {
       const prices = dto.modelPricing as Record<string, unknown>;
       if (!prices || typeof prices !== 'object' || Array.isArray(prices))

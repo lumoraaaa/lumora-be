@@ -56,8 +56,11 @@ const environmentSchema = z.object({
     .default('false')
     .transform((value) => value === 'true'),
   /** Provider used when the admin settings row does not exist yet. */
-  AI_CHAT_PROVIDER: z.enum(['anthropic', 'fake']).default('anthropic'),
-  AI_CHAT_MODEL: z.string().min(1).max(100).default('claude-haiku-5-5'),
+  AI_CHAT_PROVIDER: z
+    .enum(['anthropic', 'openai', 'fake'])
+    .default('anthropic'),
+  /** Defaults per provider: claude-haiku-5-5, gpt-6-luna or fake. */
+  AI_CHAT_MODEL: z.string().min(1).max(100).optional(),
   AI_ANTHROPIC_API_KEY: z.string().min(20).optional(),
   AI_ANTHROPIC_BASE_URL: z.url().default('https://api.anthropic.com'),
   AI_CHAT_REQUEST_TIMEOUT_MS: z.coerce
@@ -169,6 +172,14 @@ if (
   throw new Error(
     'AI_ANTHROPIC_API_KEY is required when Anthropic chat is enabled.',
   );
+}
+
+if (
+  result.data.AI_CHAT_ENABLED &&
+  result.data.AI_CHAT_PROVIDER === 'openai' &&
+  !result.data.AI_OPENAI_API_KEY
+) {
+  throw new Error('AI_OPENAI_API_KEY is required when OpenAI chat is enabled.');
 }
 
 if (

@@ -35,7 +35,7 @@ export class AiMessagesQueryDto {
 export class UpdateAiSettingsDto {
   @IsOptional() @IsBoolean() enabled?: boolean;
   @IsOptional() @IsBoolean() guestEnabled?: boolean;
-  @IsOptional() @IsIn(['anthropic', 'fake']) provider?: string;
+  @IsOptional() @IsIn(['anthropic', 'openai', 'fake']) provider?: string;
   @IsOptional()
   @IsString()
   @Matches(/^[a-z0-9][a-z0-9.\-_]{1,99}$/)
