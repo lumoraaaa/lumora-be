@@ -71,7 +71,7 @@ const paymentInclude = {
       customerName: true,
       status: true,
       priceSnapshotVnd: true,
-      depositSnapshotVnd: true,
+      paymentOption: true,
     },
   },
   transactions: { orderBy: { createdAt: 'asc' as const } },
@@ -238,7 +238,8 @@ export class PaymentsService {
     return this.bookingQr(user, bookingId);
   }
 
-  async createDeposit(user: AuthUser, bookingId: string) {
+  /** QR for a PAY_NOW booking: the whole price, valid until the slot hold ends. */
+  async createPrepayment(user: AuthUser, bookingId: string) {
     const method: PaymentMethod =
       this.payment.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX';
     if (method === 'SANDBOX') assertSandboxEnabled();
@@ -247,31 +248,25 @@ export class PaymentsService {
       await tx.$queryRaw`SELECT id FROM "ShootBooking" WHERE id = ${bookingId}::uuid FOR UPDATE`;
       const booking = await tx.shootBooking.findFirst({
         where: { id: bookingId, customerId: user.id },
-        include: {
-          rescheduleRequests: { where: { status: 'PENDING' }, take: 1 },
-        },
       });
       if (!booking) throw new NotFoundException('Không tìm thấy đơn đặt lịch.');
-      const pendingReschedule =
-        booking.status === 'RESCHEDULE_REQUESTED' &&
-        booking.rescheduleRequests[0]?.previousStatus === 'PENDING_DEPOSIT';
-      if (booking.status !== 'PENDING_DEPOSIT' && !pendingReschedule)
-        throw new BadRequestException('Đơn không còn chờ thanh toán cọc.');
+      if (booking.status !== 'PENDING_PAYMENT')
+        throw new BadRequestException('Đơn không còn chờ thanh toán.');
       if (!booking.holdExpiresAt || booking.holdExpiresAt <= new Date())
-        throw new BadRequestException('Lượt giữ chỗ đã hết hạn.');
-      if (!booking.depositSnapshotVnd || booking.depositSnapshotVnd <= 0)
-        throw new BadRequestException('Đơn không có tiền cọc hợp lệ.');
+        throw new BadRequestException('Đã hết thời gian giữ lịch.');
+      if (!booking.priceSnapshotVnd || booking.priceSnapshotVnd <= 0)
+        throw new BadRequestException('Đơn chưa có giá thanh toán.');
       const existing = await tx.payment.findFirst({
-        where: { bookingId, kind: 'DEPOSIT', status: 'PENDING', method },
+        where: { bookingId, kind: 'PREPAY', status: 'PENDING', method },
         orderBy: { createdAt: 'desc' },
       });
       if (existing) return existing;
       return tx.payment.create({
         data: {
           bookingId,
-          kind: 'DEPOSIT',
+          kind: 'PREPAY',
           method,
-          amountVnd: booking.depositSnapshotVnd,
+          amountVnd: booking.priceSnapshotVnd,
           checkoutExpiresAt: booking.holdExpiresAt,
           providerReference: method === 'SEPAY' ? newPaymentCode() : null,
         },
@@ -430,16 +425,13 @@ export class PaymentsService {
       });
       if (
         payment.method !== method ||
-        !['DEPOSIT', 'FINAL'].includes(payment.kind)
+        !['PREPAY', 'FINAL'].includes(payment.kind)
       )
         throw new BadRequestException(
           'Loại khoản thanh toán không hỗ trợ callback này.',
         );
       const booking = await tx.shootBooking.findUniqueOrThrow({
         where: { id: payment.bookingId },
-        include: {
-          rescheduleRequests: { where: { status: 'PENDING' }, take: 1 },
-        },
       });
       let outcome: 'SUCCEEDED' | 'FAILED' | 'NEEDS_REVIEW' | 'LATE_PAID' =
         'NEEDS_REVIEW';
@@ -473,29 +465,20 @@ export class PaymentsService {
       } else if (
         booking.status === 'EXPIRED' ||
         booking.status === 'CANCELLED' ||
-        (payment.kind === 'DEPOSIT' &&
+        (payment.kind === 'PREPAY' &&
           (!booking.holdExpiresAt || booking.holdExpiresAt <= now))
       ) {
+        // Money after the hold ended: the slot may be gone, so admin refunds it.
         outcome = 'LATE_PAID';
-        reason = 'Tiền đến sau khi đơn hoặc lượt giữ chỗ hết hiệu lực.';
+        reason = 'Tiền đến sau khi đơn hoặc thời gian giữ lịch hết hiệu lực.';
         await tx.payment.update({
           where: { id: payment.id },
           data: { status: 'LATE_PAID', receivedVnd: event.amountVnd },
         });
-        if (
-          payment.kind === 'DEPOSIT' &&
-          (booking.status === 'PENDING_DEPOSIT' ||
-            (booking.status === 'RESCHEDULE_REQUESTED' &&
-              booking.rescheduleRequests[0]?.previousStatus ===
-                'PENDING_DEPOSIT'))
-        ) {
+        if (payment.kind === 'PREPAY' && booking.status === 'PENDING_PAYMENT') {
           await tx.shootBooking.update({
             where: { id: booking.id },
             data: { status: 'EXPIRED' },
-          });
-          await tx.bookingRescheduleRequest.updateMany({
-            where: { bookingId: booking.id, status: 'PENDING' },
-            data: { status: 'EXPIRED', decisionReason: reason, decidedAt: now },
           });
           await tx.resourceHold.updateMany({
             where: { bookingId: booking.id, releasedAt: null },
@@ -527,11 +510,8 @@ export class PaymentsService {
           data: { status: 'SUCCEEDED', receivedVnd: event.amountVnd },
         });
       } else if (
-        payment.kind === 'DEPOSIT' &&
-        (booking.status === 'PENDING_DEPOSIT' ||
-          (booking.status === 'RESCHEDULE_REQUESTED' &&
-            booking.rescheduleRequests[0]?.previousStatus ===
-              'PENDING_DEPOSIT'))
+        payment.kind === 'PREPAY' &&
+        booking.status === 'PENDING_PAYMENT'
       ) {
         outcome = 'SUCCEEDED';
         await tx.payment.update({
@@ -542,33 +522,18 @@ export class PaymentsService {
           where: { bookingId: booking.id, releasedAt: null },
           data: { releasedAt: now },
         });
-        if (booking.status === 'PENDING_DEPOSIT') {
-          await tx.shootBooking.update({
-            where: { id: booking.id },
-            data: { status: 'DEPOSIT_PAID' },
-          });
-          await tx.shootStatusHistory.create({
-            data: {
-              bookingId: booking.id,
-              fromStatus: 'PENDING_DEPOSIT',
-              toStatus: 'DEPOSIT_PAID',
-              reason: 'Đã xác minh tiền cọc.',
-            },
-          });
-        } else {
-          await tx.bookingRescheduleRequest.update({
-            where: { id: booking.rescheduleRequests[0].id },
-            data: { previousStatus: 'DEPOSIT_PAID' },
-          });
-          await tx.shootStatusHistory.create({
-            data: {
-              bookingId: booking.id,
-              fromStatus: 'RESCHEDULE_REQUESTED',
-              toStatus: 'RESCHEDULE_REQUESTED',
-              reason: 'Đã xác minh tiền cọc trong khi chờ đổi lịch.',
-            },
-          });
-        }
+        await tx.shootBooking.update({
+          where: { id: booking.id },
+          data: { status: 'CONFIRMED', holdExpiresAt: null },
+        });
+        await tx.shootStatusHistory.create({
+          data: {
+            bookingId: booking.id,
+            fromStatus: 'PENDING_PAYMENT',
+            toStatus: 'CONFIRMED',
+            reason: 'Đã nhận đủ tiền thanh toán.',
+          },
+        });
       } else {
         reason = `Đơn đã ở trạng thái ${booking.status}; cần đối soát.`;
         await tx.payment.update({
@@ -675,13 +640,8 @@ export class PaymentsService {
         });
         if (!booking)
           throw new NotFoundException('Không tìm thấy đơn đặt lịch.');
-        if (booking.depositSnapshotVnd === 0)
-          throw new BadRequestException(
-            'Đơn này chỉ nhận thanh toán toàn bộ qua mã QR sau buổi chụp.',
-          );
         if (
           ![
-            'DEPOSIT_PAID',
             'CONFIRMED',
             'IN_PROGRESS',
             'SHOT',
@@ -1010,7 +970,7 @@ export class PaymentsService {
   }
 
   /**
-   * SePay webhook: money in matches a deposit by its payment code, money out
+   * SePay webhook: money in matches a payment by its payment code, money out
    * matches a pending refund by its refund code. Every delivery is logged once
    * in BankTransaction; repeated deliveries are acknowledged without effect.
    */
@@ -1038,7 +998,7 @@ export class PaymentsService {
           data.accountNumber !== this.payment.PAYMENT_SEPAY_ACCOUNT_NUMBER
         ) {
           outcome = 'IGNORED';
-          note = 'Giao dịch thuộc tài khoản khác tài khoản nhận cọc.';
+          note = 'Giao dịch thuộc tài khoản khác tài khoản nhận thanh toán.';
         } else if (data.transferType === 'in') {
           const code = extractPaymentCode(data.code, data.content);
           const payment = code

@@ -37,12 +37,12 @@ import { VIETQR_BANKS, verifySepayWebhook } from './sepay-provider.js';
 export class CustomerPaymentsController {
   constructor(private readonly payments: PaymentsService) {}
 
-  @Post('deposit')
-  createDeposit(
+  @Post('prepay')
+  createPrepayment(
     @CurrentUser() user: AuthUser,
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
   ) {
-    return this.payments.createDeposit(user, bookingId);
+    return this.payments.createPrepayment(user, bookingId);
   }
 
   @Get()
