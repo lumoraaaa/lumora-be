@@ -29,7 +29,8 @@
     "db:seed:articles": "prisma generate && tsx prisma/seed-articles.ts",
     "db:seed:shoots": "prisma generate && tsx prisma/seed-shoots.ts",
     "db:seed:customers": "prisma generate && tsx prisma/seed-customers.ts",
-    "db:seed:knowledge": "prisma generate && tsx prisma/seed-knowledge.ts"
+    "db:seed:knowledge": "prisma generate && tsx prisma/seed-knowledge.ts",
+    "db:seed:website": "prisma generate && tsx prisma/seed-website.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1167.0",
