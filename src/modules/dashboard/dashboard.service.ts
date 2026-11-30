@@ -13,7 +13,6 @@ const PERIOD_DAYS: Record<DashboardPeriod, number> = {
 const scheduledStatuses = [
   'CONFIRMED',
   'ASSIGNED',
-  'DEPOSIT_PAID',
   'RESCHEDULE_REQUESTED',
   'IN_PROGRESS',
 ] as const;
@@ -22,7 +21,7 @@ const scheduledStatuses = [
  * One recognized receipt per Payment. A successful transaction supplies its
  * actual event time; legacy/manual rows without any transaction use createdAt.
  * Late and review-only events are never treated as revenue. Completed refunds
- * are separate negative cash events, so deposits, final payments and refunds
+ * are separate negative cash events, so prepayments, final payments and refunds
  * cannot be counted twice when Payment.status changes later.
  */
 export const CASH_EVENTS = Prisma.sql`
@@ -63,7 +62,7 @@ type FinancialRow = {
   revenue: bigint | null;
   previous_revenue: bigint | null;
   receipts: bigint | null;
-  deposits: bigint | null;
+  prepaid: bigint | null;
   finals: bigint | null;
   refunds: bigint | null;
 };
@@ -152,7 +151,7 @@ export class DashboardService {
             COALESCE(SUM(amount_vnd) FILTER (WHERE occurred_at >= ${start} AND occurred_at < ${end}), 0)::bigint AS revenue,
             COALESCE(SUM(amount_vnd) FILTER (WHERE occurred_at >= ${previousStart} AND occurred_at < ${start}), 0)::bigint AS previous_revenue,
             COALESCE(SUM(amount_vnd) FILTER (WHERE occurred_at >= ${start} AND occurred_at < ${end} AND amount_vnd > 0), 0)::bigint AS receipts,
-            COALESCE(SUM(amount_vnd) FILTER (WHERE occurred_at >= ${start} AND occurred_at < ${end} AND kind = 'DEPOSIT'), 0)::bigint AS deposits,
+            COALESCE(SUM(amount_vnd) FILTER (WHERE occurred_at >= ${start} AND occurred_at < ${end} AND kind = 'PREPAY'), 0)::bigint AS prepaid,
             COALESCE(SUM(amount_vnd) FILTER (WHERE occurred_at >= ${start} AND occurred_at < ${end} AND kind = 'FINAL'), 0)::bigint AS finals,
             COALESCE(-SUM(amount_vnd) FILTER (WHERE occurred_at >= ${start} AND occurred_at < ${end} AND kind = 'REFUND'), 0)::bigint AS refunds
           FROM cash_events
@@ -206,7 +205,7 @@ export class DashboardService {
       revenueVnd: amount(money.revenue),
       previousRevenueVnd: amount(money.previous_revenue),
       grossReceiptsVnd: amount(money.receipts),
-      depositsVnd: amount(money.deposits),
+      prepaidVnd: amount(money.prepaid),
       finalPaymentsVnd: amount(money.finals),
       refundsVnd: amount(money.refunds),
       bookings: bookingCount,
@@ -462,7 +461,7 @@ export class DashboardService {
         )::bigint AS completed,
         COUNT(b.id) FILTER (
           WHERE b."startAt" >= ${now} AND b."startAt" < ${weekEnd}
-            AND b.status IN ('CONFIRMED', 'ASSIGNED', 'DEPOSIT_PAID', 'RESCHEDULE_REQUESTED')
+            AND b.status IN ('CONFIRMED', 'ASSIGNED', 'RESCHEDULE_REQUESTED')
         )::bigint AS upcoming,
         COUNT(b.id) FILTER (
           WHERE b."deliveredAt" >= ${start} AND b."deliveredAt" < ${now}

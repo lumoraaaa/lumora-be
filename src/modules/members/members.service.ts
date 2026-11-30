@@ -25,8 +25,7 @@ import type {
 const STUDIO_ROLES: MemberRole[] = ['ADMIN', 'PHOTOGRAPHER'];
 /** Bookings that still need their photographer. */
 const OPEN_BOOKING_STATUSES: ShootStatus[] = [
-  'PENDING_DEPOSIT',
-  'DEPOSIT_PAID',
+  'PENDING_PAYMENT',
   'CONFIRMED',
   'ASSIGNED',
   'IN_PROGRESS',

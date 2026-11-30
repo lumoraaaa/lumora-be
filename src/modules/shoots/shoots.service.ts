@@ -65,7 +65,6 @@ const activeStatuses: ShootStatus[] = [
 const occupiedStatuses: ShootStatus[] = [
   ...activeStatuses,
   'PHOTO_SELECTION',
-  'DEPOSIT_PAID',
   'RESCHEDULE_REQUESTED',
 ];
 /** Statuses a photographer may see for customer bookings. */
@@ -109,11 +108,7 @@ export function deliveryDueAt(startAt: Date, days: number) {
   return new Date(startAt.getTime() + days * DAY);
 }
 
-const reassignableStatuses: ShootStatus[] = [
-  'ASSIGNED',
-  'DEPOSIT_PAID',
-  'CONFIRMED',
-];
+const reassignableStatuses: ShootStatus[] = ['ASSIGNED', 'CONFIRMED'];
 
 function range(startAt: string, endAt: string, maxHours = 12) {
   const start = new Date(startAt);
@@ -416,7 +411,7 @@ export class ShootsService {
       const pending = await tx.shootBooking.findMany({
         where: {
           photographerId: profile.id,
-          status: 'PENDING_DEPOSIT',
+          status: 'PENDING_PAYMENT',
           holdExpiresAt: { gt: new Date() },
           startAt: { gte: new Date() },
         },
@@ -742,13 +737,10 @@ export class ShootsService {
           packageNameSnapshot: servicePackage?.name,
           basePriceSnapshotVnd: servicePackage?.priceVnd,
           priceSnapshotVnd: totalPriceVnd,
-          depositSnapshotVnd: servicePackage ? 0 : null,
           durationSnapshotMinutes: servicePackage?.durationMinutes,
-          depositPercentSnapshot: servicePackage ? 0 : null,
           bookingBufferSnapshotMinutes: servicePackage
             ? (studio?.bookingBufferMinutes ?? 0)
             : null,
-          depositPolicySnapshot: null,
           reschedulePolicySnapshot: servicePackage
             ? studio?.reschedulePolicy
             : null,
@@ -1045,8 +1037,7 @@ export class ShootsService {
       };
       const allowed =
         user.role === 'ADMIN'
-          ? (next === 'CONFIRMED' && item.status === 'DEPOSIT_PAID') ||
-            (next === 'CANCELLED' &&
+          ? (next === 'CANCELLED' &&
               !['CANCELLED', 'COMPLETED', 'EXPIRED'].includes(item.status)) ||
             (next === 'COMPLETED' && item.status === 'DELIVERED')
           : (photographerNext[item.status] ?? []).includes(next);
@@ -1055,11 +1046,10 @@ export class ShootsService {
       if (
         item.status === 'SHOT' &&
         ['PHOTO_SELECTION', 'EDITING'].includes(next) &&
-        item.priceSnapshotVnd &&
-        item.depositSnapshotVnd === 0
+        item.priceSnapshotVnd
       ) {
         const paid = await tx.payment.aggregate({
-          where: { bookingId: id, kind: 'FINAL', status: 'SUCCEEDED' },
+          where: { bookingId: id, status: 'SUCCEEDED' },
           _sum: { receivedVnd: true },
         });
         if ((paid._sum.receivedVnd ?? 0) < item.priceSnapshotVnd)
@@ -1135,7 +1125,7 @@ export class ShootsService {
       });
       if (next === 'CANCELLED') {
         await tx.payment.updateMany({
-          where: { bookingId: id, kind: 'DEPOSIT', status: 'PENDING' },
+          where: { bookingId: id, status: 'PENDING' },
           data: { status: 'EXPIRED' },
         });
         await tx.resourceHold.updateMany({

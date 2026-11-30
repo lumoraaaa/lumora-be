@@ -11,7 +11,7 @@ type SummaryRow = {
   net: bigint;
   previous: bigint;
   receipts: bigint;
-  deposits: bigint;
+  prepaid: bigint;
   finals: bigint;
   refunds: bigint;
   events: bigint;
@@ -24,7 +24,7 @@ type LedgerRow = {
   bookingId: string;
   bookingCode: string | null;
   customerName: string;
-  kind: 'DEPOSIT' | 'FINAL' | 'REFUND';
+  kind: 'PREPAY' | 'FINAL' | 'REFUND';
   amountVnd: bigint;
   occurredAt: Date;
 };
@@ -59,7 +59,7 @@ export class RevenueService {
           COALESCE(SUM(amount_vnd) FILTER (WHERE occurred_at >= ${start} AND occurred_at < ${end}), 0)::bigint AS net,
           COALESCE(SUM(amount_vnd) FILTER (WHERE occurred_at >= ${previousStart} AND occurred_at < ${start}), 0)::bigint AS previous,
           COALESCE(SUM(amount_vnd) FILTER (WHERE occurred_at >= ${start} AND occurred_at < ${end} AND amount_vnd > 0), 0)::bigint AS receipts,
-          COALESCE(SUM(amount_vnd) FILTER (WHERE occurred_at >= ${start} AND occurred_at < ${end} AND kind = 'DEPOSIT'), 0)::bigint AS deposits,
+          COALESCE(SUM(amount_vnd) FILTER (WHERE occurred_at >= ${start} AND occurred_at < ${end} AND kind = 'PREPAY'), 0)::bigint AS prepaid,
           COALESCE(SUM(amount_vnd) FILTER (WHERE occurred_at >= ${start} AND occurred_at < ${end} AND kind = 'FINAL'), 0)::bigint AS finals,
           COALESCE(-SUM(amount_vnd) FILTER (WHERE occurred_at >= ${start} AND occurred_at < ${end} AND kind = 'REFUND'), 0)::bigint AS refunds,
           COUNT(*) FILTER (WHERE occurred_at >= ${start} AND occurred_at < ${end})::bigint AS events
@@ -126,7 +126,7 @@ export class RevenueService {
         netVnd: asNumber(summary?.net),
         previousNetVnd: asNumber(summary?.previous),
         receiptsVnd: asNumber(summary?.receipts),
-        depositsVnd: asNumber(summary?.deposits),
+        prepaidVnd: asNumber(summary?.prepaid),
         finalPaymentsVnd: asNumber(summary?.finals),
         refundsVnd: asNumber(summary?.refunds),
         events: asNumber(summary?.events),

@@ -98,8 +98,7 @@ export class RevisionDto {
 }
 
 const SHOOT_STATUSES = [
-  'PENDING_DEPOSIT',
-  'DEPOSIT_PAID',
+  'PENDING_PAYMENT',
   'CONFIRMED',
   'ASSIGNED',
   'IN_PROGRESS',

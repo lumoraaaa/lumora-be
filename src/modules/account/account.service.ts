@@ -12,7 +12,6 @@ import { PrismaService } from '../database/prisma.service.js';
 import type { ChangePasswordDto, UpdateAccountDto } from './account.dto.js';
 
 const nextShootStatuses: ShootStatus[] = [
-  'DEPOSIT_PAID',
   'ASSIGNED',
   'CONFIRMED',
   'RESCHEDULE_REQUESTED',
@@ -185,7 +184,7 @@ export class AccountService {
       location: true,
       packageNameSnapshot: true,
       priceSnapshotVnd: true,
-      depositSnapshotVnd: true,
+      paymentOption: true,
       holdExpiresAt: true,
       selectionSubmittedAt: true,
       deliveryDueAt: true,
@@ -205,7 +204,7 @@ export class AccountService {
         this.prisma.shootBooking.findMany({
           where: {
             customerId: user.id,
-            status: 'PENDING_DEPOSIT',
+            status: 'PENDING_PAYMENT',
             holdExpiresAt: { gt: now },
           },
           orderBy: { holdExpiresAt: 'asc' },
@@ -255,7 +254,7 @@ export class AccountService {
       nextShoot: next,
       actions: [
         ...pending.map((booking) => ({
-          type: 'PAY_DEPOSIT' as const,
+          type: 'PAY_NOW' as const,
           booking,
         })),
         ...refunds.map((refund) => ({

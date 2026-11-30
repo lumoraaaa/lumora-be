@@ -79,7 +79,7 @@ export class UpdateStudioDto {
   @IsOptional()
   @IsString()
   @MaxLength(3000)
-  depositPolicy?: string;
+  paymentPolicy?: string;
   @IsOptional()
   @IsString()
   @MaxLength(3000)

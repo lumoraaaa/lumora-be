@@ -121,10 +121,11 @@ export async function shootsOnDay(
       photographerId,
       ...(excludeId ? { id: { not: excludeId } } : {}),
       startAt: { gte: start, lt: new Date(start.getTime() + DAY) },
-      // Live deposit holds count too, so the cap matches public availability.
+      // Bookings waiting for payment hold their slot too, so the cap matches
+      // public availability.
       OR: [
         { status: { in: statuses as never } },
-        { status: 'PENDING_DEPOSIT', holdExpiresAt: { gt: new Date() } },
+        { status: 'PENDING_PAYMENT', holdExpiresAt: { gt: new Date() } },
       ],
     },
   });

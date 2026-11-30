@@ -17,8 +17,7 @@ import type {
 
 /** Bookings that still need the customer to be able to sign in. */
 const OPEN_STATUSES: ShootStatus[] = [
-  'PENDING_DEPOSIT',
-  'DEPOSIT_PAID',
+  'PENDING_PAYMENT',
   'ASSIGNED',
   'CONFIRMED',
   'RESCHEDULE_REQUESTED',
@@ -29,7 +28,6 @@ const OPEN_STATUSES: ShootStatus[] = [
   'DELIVERED',
 ];
 const UPCOMING_STATUSES: ShootStatus[] = [
-  'DEPOSIT_PAID',
   'ASSIGNED',
   'CONFIRMED',
   'RESCHEDULE_REQUESTED',

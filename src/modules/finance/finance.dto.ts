@@ -6,7 +6,7 @@ export class RevenueQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page = 1;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) perPage = 10;
   @IsOptional() @IsString() @MaxLength(100) q?: string;
-  @IsOptional() @IsIn(['DEPOSIT', 'FINAL', 'REFUND']) status?: 'DEPOSIT' | 'FINAL' | 'REFUND';
+  @IsOptional() @IsIn(['PREPAY', 'FINAL', 'REFUND']) status?: 'PREPAY' | 'FINAL' | 'REFUND';
   @IsOptional() @IsIn(['occurredAt', 'amountVnd']) sort: 'occurredAt' | 'amountVnd' = 'occurredAt';
   @IsOptional() @IsIn(['asc', 'desc']) order: 'asc' | 'desc' = 'desc';
 }
