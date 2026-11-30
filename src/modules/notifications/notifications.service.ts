@@ -1,6 +1,8 @@
+import { Inject } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
+import { appConfig } from '../../config/app.config.js';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { NotificationType } from '../../generated/prisma/enums.js';
-import { env } from '../../config/env.js';
 import { MailService } from '../auth/mail.service.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { PrismaService } from '../database/prisma.service.js';
@@ -36,6 +38,7 @@ export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
 
   constructor(
+    @Inject(appConfig.KEY) private readonly app: ConfigType<typeof appConfig>,
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
   ) {}
@@ -109,7 +112,7 @@ export class NotificationsService {
       },
       select: { id: true, email: true },
     });
-    const base = env.APP_URL.replace(/\/$/, '');
+    const base = this.app.APP_PUBLIC_URL.replace(/\/$/, '');
     for (const user of users) {
       const row = rows.find((entry) => entry.userId === user.id);
       const text = row?.link

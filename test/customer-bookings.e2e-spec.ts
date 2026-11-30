@@ -3,7 +3,7 @@ import cookieParser from 'cookie-parser';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import type { App } from 'supertest/types';
+import type { Server as HttpServer } from 'node:http';
 import { Prisma } from '../src/generated/prisma/client.js';
 import { AppModule } from '../src/app.module.js';
 import { AuthRateLimitService } from '../src/modules/auth/auth-rate-limit.service.js';
@@ -22,7 +22,7 @@ const WEEKDAYS = [
 ];
 
 describe('Customer booking and hold (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: INestApplication<HttpServer>;
   let prisma: PrismaService;
   const suffix = randomUUID().slice(0, 8);
   const email = (name: string) => `booking-${name}-${suffix}@example.test`;
@@ -71,7 +71,7 @@ describe('Customer booking and hold (e2e)', () => {
     const previous = studioBefore?.openingHours;
     const hours =
       previous && typeof previous === 'object' && !Array.isArray(previous)
-        ? (previous as Record<string, unknown>)
+        ? (previous as Prisma.InputJsonObject)
         : {};
     await prisma.studioSettings.upsert({
       where: { id: 'lumora' },

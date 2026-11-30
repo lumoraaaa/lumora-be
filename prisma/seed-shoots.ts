@@ -12,15 +12,15 @@ const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
 });
 const storage = new S3Client({
-  endpoint: process.env.S3_ENDPOINT ?? 'http://localhost:9000',
-  region: process.env.S3_REGION ?? 'us-east-1',
+  endpoint: process.env.STORAGE_S3_ENDPOINT ?? 'http://localhost:9000',
+  region: process.env.STORAGE_S3_REGION ?? 'us-east-1',
   forcePathStyle: true,
   credentials: {
-    accessKeyId: process.env.S3_ACCESS_KEY ?? 'lumora_local',
-    secretAccessKey: process.env.S3_SECRET_KEY ?? 'lumora_local_secret',
+    accessKeyId: process.env.STORAGE_S3_ACCESS_KEY ?? 'lumora_local',
+    secretAccessKey: process.env.STORAGE_S3_SECRET_KEY ?? 'lumora_local_secret',
   },
 });
-const bucket = process.env.S3_BUCKET ?? 'lumora-portfolio';
+const bucket = process.env.STORAGE_S3_BUCKET ?? 'lumora-portfolio';
 const samples = [
   {
     customerName: 'Demo · Lookbook Lam Linh',

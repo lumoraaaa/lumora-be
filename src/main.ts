@@ -10,7 +10,7 @@ import { ApiExceptionFilter } from './config/api-exception.filter.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
-  app.enableCors({ origin: env.FRONTEND_ORIGIN, credentials: true });
+  app.enableCors({ origin: env.CORS_ORIGIN, credentials: true });
   app.setGlobalPrefix('api/v1');
   app.use(cookieParser());
   app.use((request: Request, _response: Response, next: NextFunction) => {
@@ -18,7 +18,7 @@ async function bootstrap() {
     if (
       origin &&
       !['GET', 'HEAD', 'OPTIONS'].includes(request.method) &&
-      origin !== env.FRONTEND_ORIGIN
+      origin !== env.CORS_ORIGIN
     ) {
       return next(new ForbiddenException('Origin not allowed'));
     }

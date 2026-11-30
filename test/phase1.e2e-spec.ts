@@ -3,14 +3,14 @@ import cookieParser from 'cookie-parser';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { App } from 'supertest/types';
+import type { Server as HttpServer } from 'node:http';
 import { AppModule } from '../src/app.module.js';
 import { AuthRateLimitService } from '../src/modules/auth/auth-rate-limit.service.js';
 import { hashPassword } from '../src/modules/auth/password.js';
 import { PrismaService } from '../src/modules/database/prisma.service.js';
 
 describe('Phase 1 workflow (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: INestApplication<HttpServer>;
   let prisma: PrismaService;
   const suffix = randomUUID().slice(0, 8);
   const customerEmail = `customer-${suffix}@example.test`;

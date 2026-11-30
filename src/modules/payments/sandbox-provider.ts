@@ -5,7 +5,7 @@ import { env } from '../../config/env.js';
 import type { SandboxWebhookDto } from './payments.dto.js';
 
 function secret() {
-  return env.PAYMENT_WEBHOOK_SECRET ?? env.JWT_SECRET;
+  return env.PAYMENT_SANDBOX_WEBHOOK_SECRET ?? env.AUTH_JWT_SECRET;
 }
 
 export function assertSandboxEnabled() {
@@ -31,7 +31,7 @@ export function verifySandboxToken(paymentId: string, token: string) {
 
 export async function sandboxCheckout(paymentId: string) {
   assertSandboxEnabled();
-  const url = new URL(`/pay/sandbox/${paymentId}`, env.APP_URL);
+  const url = new URL(`/pay/sandbox/${paymentId}`, env.APP_PUBLIC_URL);
   url.searchParams.set('token', sandboxToken(paymentId));
   return {
     checkoutUrl: url.toString(),

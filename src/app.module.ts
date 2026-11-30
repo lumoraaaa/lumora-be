@@ -1,3 +1,15 @@
+import { ConfigModule } from '@nestjs/config';
+import {
+  appConfig,
+  corsConfig,
+  authConfig,
+  databaseConfig,
+  redisConfig,
+  paymentConfig,
+  mailConfig,
+  storageConfig,
+  aiConfig,
+} from './config/index.js';
 import { Module } from '@nestjs/common';
 import { DatabaseModule } from './modules/database/database.module.js';
 import { HealthModule } from './modules/health/health.module.js';
@@ -21,9 +33,25 @@ import { MediaModule } from './modules/media/media.module.js';
 import { AftercareModule } from './modules/aftercare/aftercare.module.js';
 import { DashboardModule } from './modules/dashboard/dashboard.module.js';
 import { FinanceModule } from './modules/finance/finance.module.js';
+import { AiModule } from './modules/ai/ai.module.js';
 
 @Module({
   imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      ignoreEnvFile: true,
+      load: [
+        appConfig,
+        corsConfig,
+        authConfig,
+        databaseConfig,
+        redisConfig,
+        paymentConfig,
+        mailConfig,
+        storageConfig,
+        aiConfig,
+      ],
+    }),
     DatabaseModule,
     RedisModule,
     MailModule,
@@ -46,6 +74,7 @@ import { FinanceModule } from './modules/finance/finance.module.js';
     AftercareModule,
     DashboardModule,
     FinanceModule,
+    AiModule,
   ],
 })
 export class AppModule {}

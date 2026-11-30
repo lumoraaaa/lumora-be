@@ -8,5 +8,6 @@ import { AvailabilityService } from './availability.service.js';
 @Module({
   controllers: [AvailabilityController, AdminAvailabilityController],
   providers: [AvailabilityService],
+  exports: [AvailabilityService],
 })
 export class AvailabilityModule {}

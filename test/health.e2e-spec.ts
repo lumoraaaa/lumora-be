@@ -1,11 +1,11 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { App } from 'supertest/types';
+import type { Server as HttpServer } from 'node:http';
 import { AppModule } from '../src/app.module.js';
 
 describe('Health API (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: INestApplication<HttpServer>;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({

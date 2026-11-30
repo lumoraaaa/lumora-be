@@ -248,6 +248,7 @@ model User {
   supportTickets     SupportTicket[]      @relation("SupportCustomer")
   supportMessages    SupportMessage[]
   supportEvents      SupportTicketEvent[]
+  aiConversations    AiConversation[]
   createdAt          DateTime             @default(now())
   updatedAt          DateTime             @updatedAt
 
@@ -942,4 +943,321 @@ model SupportTicketEvent {
   createdAt DateTime      @default(now())
 
   @@index([ticketId, createdAt])
+}
+
+enum AiConversationStatus {
+  ACTIVE
+  HANDED_OFF
+  CLOSED
+}
+
+enum AiMessageRole {
+  USER
+  ASSISTANT
+  EVENT
+}
+
+enum AiChannel {
+  WEB
+  PLAYGROUND
+}
+
+enum AiToolCallStatus {
+  SUCCESS
+  ERROR
+  DENIED
+  TIMEOUT
+}
+
+/// One chat session with the customer assistant (signed-in or anonymous).
+model AiConversation {
+  id              String               @id @default(uuid()) @db.Uuid
+  userId          String?              @db.Uuid
+  user            User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// SHA-256 of the anonymous chat cookie; the raw value is never stored.
+  guestKeyHash    String?
+  status          AiConversationStatus @default(ACTIVE)
+  /// WEB for customers; PLAYGROUND for admin tests (excluded from metrics).
+  channel         AiChannel            @default(WEB)
+  /// Booking draft maintained by the server from tool results.
+  state           Json?
+  provider        String
+  model           String
+  promptVersionId String?              @db.Uuid
+  promptVersion   AiPromptVersion?     @relation(fields: [promptVersionId], references: [id], onDelete: SetNull)
+  userTurnCount   Int                  @default(0)
+  toolCallCount   Int                  @default(0)
+  inputTokens     Int                  @default(0)
+  outputTokens    Int                  @default(0)
+  cachedTokens    Int                  @default(0)
+  /// Estimated cost in micro-USD (1e-6 USD).
+  costMicroUsd    Int                  @default(0)
+  lastMessageAt   DateTime             @default(now())
+  messages        AiMessage[]
+  toolCalls       AiToolCall[]
+  retrievals      AiRetrievalLog[]
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  @@index([userId, lastMessageAt])
+  @@index([guestKeyHash, lastMessageAt])
+  @@index([status, lastMessageAt])
+  @@index([channel, createdAt])
+  @@index([createdAt])
+}
+
+model AiMessage {
+  id              String         @id @default(uuid()) @db.Uuid
+  conversationId  String         @db.Uuid
+  conversation    AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role            AiMessageRole
+  /// Text with phone numbers, emails and account numbers masked.
+  content         String
+  /// UI blocks the server sent with this message.
+  uiBlocks        Json?
+  quickReplies    Json?
+  /// Provider-neutral content (tool calls and results) to rebuild the context.
+  providerContent Json?
+  model           String?
+  inputTokens     Int            @default(0)
+  outputTokens    Int            @default(0)
+  cachedTokens    Int            @default(0)
+  costMicroUsd    Int            @default(0)
+  latencyMs       Int?
+  finishReason    String?
+  errorCode       String?
+  groundingFlags  String[]       @default([])
+  createdAt       DateTime       @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([errorCode, createdAt])
+}
+
+model AiToolCall {
+  id             String           @id @default(uuid()) @db.Uuid
+  conversationId String           @db.Uuid
+  conversation   AiConversation   @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  messageId      String?          @db.Uuid
+  name           String
+  input          Json
+  /// Trimmed result exactly as it was given to the model.
+  output         Json?
+  status         AiToolCallStatus
+  errorCode      String?
+  durationMs     Int
+  createdAt      DateTime         @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([name, status, createdAt])
+}
+
+/// Singleton like StudioSettings.
+model AiSettings {
+  id                         String   @id @default("lumora")
+  /// Admin switch; the AI_CHAT_ENABLED env variable is the master switch.
+  enabled                    Boolean  @default(true)
+  guestEnabled               Boolean  @default(true)
+  provider                   String   @default("anthropic")
+  model                      String   @default("claude-haiku-5-5")
+  temperature                Float    @default(0.3)
+  maxOutputTokens            Int      @default(700)
+  maxToolCallsPerTurn        Int      @default(6)
+  maxModelCallsPerTurn       Int      @default(5)
+  maxUserTurns               Int      @default(40)
+  maxContextTokens           Int      @default(32000)
+  maxLookaheadDays           Int      @default(60)
+  dailyBudgetMicroUsd        Int      @default(5000000)
+  conversationBudgetMicroUsd Int      @default(100000)
+  /// { "<model>": { input, output, cachedInput, ... } } in USD per 1M tokens.
+  modelPricing               Json?
+  activePromptVersionId      String?  @db.Uuid
+  /// Knowledge retrieval: results per search, minimum cosine similarity,
+  /// context budget, and whether keyword search is fused with vector search.
+  ragTopK                    Int      @default(5)
+  ragMinScore                Float    @default(0.3)
+  ragMaxContextTokens        Int      @default(1800)
+  ragHybrid                  Boolean  @default(true)
+  updatedById                String?  @db.Uuid
+  updatedAt                  DateTime @updatedAt
+}
+
+/// Persona and tone the admin can edit; safety rules stay in code.
+model AiPromptVersion {
+  id            String           @id @default(uuid()) @db.Uuid
+  version       Int              @unique @default(autoincrement())
+  content       String
+  note          String?
+  createdById   String           @db.Uuid
+  activatedAt   DateTime?
+  conversations AiConversation[]
+  createdAt     DateTime         @default(now())
+}
+
+enum AiKnowledgeDocumentStatus {
+  DRAFT
+  PUBLISHED
+  DISABLED
+}
+
+/// Where a knowledge document comes from.
+enum AiKnowledgeSourceType {
+  MANUAL
+  FAQ
+  FILE
+  WEBSITE_PAGE
+  STUDIO_SETTINGS
+  ARTICLE
+}
+
+enum AiIndexStatus {
+  NOT_INDEXED
+  PENDING
+  PROCESSING
+  INDEXED
+  FAILED
+  SUPERSEDED
+}
+
+enum AiRetrievalSource {
+  CHAT
+  PLAYGROUND
+  EVAL
+}
+
+model AiKnowledgeCategory {
+  id          String                @id @default(uuid()) @db.Uuid
+  slug        String                @unique
+  name        String
+  description String?
+  sortOrder   Int                   @default(0)
+  isActive    Boolean               @default(true)
+  documents   AiKnowledgeDocument[]
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  @@index([isActive, sortOrder])
+}
+
+/// A knowledge base entry. Content lives in versions; retrieval only reads
+/// the chunks of `activeVersionId` while the document is PUBLISHED.
+model AiKnowledgeDocument {
+  id              String                       @id @default(uuid()) @db.Uuid
+  categoryId      String                       @db.Uuid
+  category        AiKnowledgeCategory          @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  title           String
+  status          AiKnowledgeDocumentStatus    @default(DRAFT)
+  sourceType      AiKnowledgeSourceType        @default(MANUAL)
+  /// Stable key for synced sources (e.g. "article:<id>", "studio:payment").
+  sourceRef       String?                      @unique
+  /// Link shown in citations when `sourcePublic` is true.
+  sourceUrl       String?
+  sourcePublic    Boolean                      @default(false)
+  language        String                       @default("vi")
+  metadata        Json?
+  /// Version currently served by retrieval (fully indexed).
+  activeVersionId String?                      @unique @db.Uuid
+  activeVersion   AiKnowledgeDocumentVersion?  @relation("ActiveVersion", fields: [activeVersionId], references: [id], onDelete: SetNull)
+  latestVersion   Int                          @default(0)
+  /// Index status of the latest version (mirrored for listing/filtering).
+  indexStatus     AiIndexStatus                @default(NOT_INDEXED)
+  lastSyncedAt    DateTime?
+  publishedAt     DateTime?
+  createdById     String?                      @db.Uuid
+  updatedById     String?                      @db.Uuid
+  versions        AiKnowledgeDocumentVersion[] @relation("DocumentVersions")
+  chunks          AiKnowledgeChunk[]
+  createdAt       DateTime                     @default(now())
+  updatedAt       DateTime                     @updatedAt
+
+  @@index([status, categoryId])
+  @@index([indexStatus])
+  @@index([updatedAt])
+}
+
+model AiKnowledgeDocumentVersion {
+  id                String               @id @default(uuid()) @db.Uuid
+  documentId        String               @db.Uuid
+  document          AiKnowledgeDocument  @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Cascade)
+  activeFor         AiKnowledgeDocument? @relation("ActiveVersion")
+  version           Int
+  title             String
+  /// Content as entered (Markdown/plain text).
+  content           String
+  /// Normalised text used for chunking.
+  normalizedContent String
+  contentHash       String
+  indexStatus       AiIndexStatus        @default(NOT_INDEXED)
+  attempts          Int                  @default(0)
+  nextAttemptAt     DateTime?
+  lockedAt          DateTime?
+  lastError         String?
+  embeddingModel    String?
+  embeddingDims     Int?
+  chunkCount        Int                  @default(0)
+  /// Estimated tokens of all chunks.
+  tokenCount        Int                  @default(0)
+  /// Tokens billed by the embedding provider for this version (0 when reused).
+  embeddingTokens   Int                  @default(0)
+  indexedAt         DateTime?
+  createdById       String?              @db.Uuid
+  chunks            AiKnowledgeChunk[]
+  createdAt         DateTime             @default(now())
+
+  @@unique([documentId, version])
+  @@index([indexStatus, nextAttemptAt])
+  @@index([contentHash])
+}
+
+/// A retrievable passage. `embedding` is a pgvector column without a fixed
+/// dimension so the embedding model can change; rows are compared only with
+/// query vectors of the same model and dimension.
+model AiKnowledgeChunk {
+  id             String                     @id @default(uuid()) @db.Uuid
+  documentId     String                     @db.Uuid
+  document       AiKnowledgeDocument        @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  versionId      String                     @db.Uuid
+  version        AiKnowledgeDocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  ordinal        Int
+  headingPath    String[]                   @default([])
+  content        String
+  /// Text actually embedded: title + headings + content.
+  embeddingText  String
+  contentHash    String
+  tokenCount     Int
+  embedding      Unsupported("vector")?
+  embeddingModel String?
+  embeddingDims  Int?
+  /// Flags such as "suspicious_instructions" found at indexing time.
+  flags          String[]                   @default([])
+  createdAt      DateTime                   @default(now())
+
+  @@unique([versionId, ordinal])
+  @@index([documentId])
+  @@index([contentHash, embeddingModel])
+}
+
+model AiRetrievalLog {
+  id              String            @id @default(uuid()) @db.Uuid
+  source          AiRetrievalSource
+  conversationId  String?           @db.Uuid
+  conversation    AiConversation?   @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  query           String
+  /// Query actually embedded (with conversation context when needed).
+  searchQuery     String
+  categorySlug    String?
+  topK            Int
+  minScore        Float
+  hybrid          Boolean
+  resultCount     Int
+  topScore        Float?
+  /// [{ chunkId, documentId, score, vectorScore, keywordRank }]
+  results         Json
+  latencyMs       Int
+  embeddingModel  String
+  embeddingTokens Int               @default(0)
+  errorCode       String?
+  createdAt       DateTime          @default(now())
+
+  @@index([source, createdAt])
+  @@index([resultCount, createdAt])
 }

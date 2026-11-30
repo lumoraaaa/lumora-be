@@ -2,12 +2,12 @@ import cookieParser from 'cookie-parser';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import type { App } from 'supertest/types';
+import type { Server as HttpServer } from 'node:http';
 import { AppModule } from '../src/app.module.js';
 import { AvailabilityService } from '../src/modules/availability/availability.service.js';
 
 describe('Public availability API (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: INestApplication<HttpServer>;
   const get = vi.fn().mockResolvedValue({
     packageId: '00000000-0000-4000-8000-000000000001',
     date: '2026-11-24',

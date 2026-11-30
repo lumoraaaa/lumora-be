@@ -17,6 +17,7 @@ import {
 } from '../availability/availability.service.js';
 import { shootsOnDay } from '../shoots/photographer-stats.js';
 import { DEFAULT_CHECKLIST } from '../workspace/checklist-template.js';
+import { computeBookingQuote } from './booking-quote.js';
 import type {
   CreateBookingDto,
   CustomerBookingQueryDto,
@@ -43,7 +44,6 @@ export const customerBookingGroups: Record<
 };
 
 const MINUTE = 60_000;
-const HOLD_MINUTES = 15;
 const BLOCKING_STATUSES = [
   'ASSIGNED',
   'DEPOSIT_PAID',
@@ -340,11 +340,10 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
           throw new BadRequestException(
             'Dịch vụ bổ sung không còn áp dụng cho gói này.',
           );
-        const totalPriceVnd =
-          servicePackage.priceVnd +
-          addOns.reduce((sum, addOn) => sum + addOn.priceVnd, 0);
-        if (totalPriceVnd > 2_000_000_000)
-          throw new BadRequestException('Tổng giá trị đơn vượt giới hạn.');
+        const totalPriceVnd = computeBookingQuote(
+          servicePackage,
+          addOns,
+        ).totalVnd;
         const studio = await tx.studioSettings.findUnique({
           where: { id: 'lumora' },
         });

@@ -1,3 +1,7 @@
+import { Inject } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
+import { appConfig } from '../../config/app.config.js';
+import { authConfig } from '../../config/auth.config.js';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   ConflictException,
@@ -9,7 +13,6 @@ import {
 import { SignJWT } from 'jose';
 import type { Request, Response } from 'express';
 import type { User } from '../../generated/prisma/client.js';
-import { env } from '../../config/env.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { MailService } from './mail.service.js';
 import { hashPassword, verifyPassword } from './password.js';
@@ -42,6 +45,9 @@ export class AuthService {
   private readonly logger = new Logger(AuthService.name);
 
   constructor(
+    @Inject(appConfig.KEY) private readonly app: ConfigType<typeof appConfig>,
+    @Inject(authConfig.KEY)
+    private readonly auth: ConfigType<typeof authConfig>,
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
   ) {}
@@ -147,7 +153,7 @@ export class AuthService {
         await this.mail.send(
           user.email,
           'Đặt lại mật khẩu Lumora',
-          `Mở liên kết để đặt lại mật khẩu: ${env.APP_URL}/reset-password?token=${encodeURIComponent(token)}`,
+          `Mở liên kết để đặt lại mật khẩu: ${this.app.APP_PUBLIC_URL}/reset-password?token=${encodeURIComponent(token)}`,
         );
       } catch (error) {
         this.logger.error('Could not send password reset email', error);
@@ -179,7 +185,7 @@ export class AuthService {
     await this.mail.send(
       email,
       'Lời mời tham gia Lumora',
-      `Đặt mật khẩu tài khoản nhiếp ảnh gia tại: ${env.APP_URL}/accept-invite?token=${encodeURIComponent(token)}`,
+      `Đặt mật khẩu tài khoản nhiếp ảnh gia tại: ${this.app.APP_PUBLIC_URL}/accept-invite?token=${encodeURIComponent(token)}`,
     );
   }
 
@@ -266,11 +272,11 @@ export class AuthService {
       .setSubject(userId)
       .setIssuedAt()
       .setExpirationTime('15m')
-      .sign(new TextEncoder().encode(env.JWT_SECRET));
+      .sign(new TextEncoder().encode(this.auth.AUTH_JWT_SECRET));
     const options = {
       httpOnly: true,
       sameSite: 'lax' as const,
-      secure: env.NODE_ENV === 'production',
+      secure: this.app.NODE_ENV === 'production',
     };
     response.cookie('lumora_access', accessToken, {
       ...options,
@@ -288,7 +294,7 @@ export class AuthService {
     const options = {
       httpOnly: true,
       sameSite: 'lax' as const,
-      secure: env.NODE_ENV === 'production',
+      secure: this.app.NODE_ENV === 'production',
     };
     response.clearCookie('lumora_access', { ...options, path: '/api/v1' });
     response.clearCookie('lumora_refresh', {

@@ -1,3 +1,7 @@
+import { Inject } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
+import { appConfig } from '../../config/app.config.js';
+import { storageConfig } from '../../config/storage.config.js';
 import {
   BadRequestException,
   Injectable,
@@ -13,29 +17,36 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { env } from '../../config/env.js';
 
 const SIGNED_UPLOAD_SECONDS = 15 * 60;
 const SIGNED_VIEW_SECONDS = 15 * 60;
 
 @Injectable()
 export class PortfolioStorageService {
-  private readonly client = new S3Client({
-    endpoint: env.S3_ENDPOINT,
-    region: env.S3_REGION,
-    forcePathStyle: true,
-    credentials: {
-      accessKeyId: env.S3_ACCESS_KEY,
-      secretAccessKey: env.S3_SECRET_KEY,
-    },
-  });
+  private readonly client: S3Client;
+
+  constructor(
+    @Inject(appConfig.KEY) private readonly app: ConfigType<typeof appConfig>,
+    @Inject(storageConfig.KEY)
+    private readonly storage: ConfigType<typeof storageConfig>,
+  ) {
+    this.client = new S3Client({
+      endpoint: this.storage.STORAGE_S3_ENDPOINT,
+      region: this.storage.STORAGE_S3_REGION,
+      forcePathStyle: true,
+      credentials: {
+        accessKeyId: this.storage.STORAGE_S3_ACCESS_KEY,
+        secretAccessKey: this.storage.STORAGE_S3_SECRET_KEY,
+      },
+    });
+  }
 
   uploadUrl(key: string, contentType: string) {
     return this.ensureBucket().then(() =>
       getSignedUrl(
         this.client,
         new PutObjectCommand({
-          Bucket: env.S3_BUCKET,
+          Bucket: this.storage.STORAGE_S3_BUCKET,
           Key: key,
           ContentType: contentType,
         }),
@@ -48,7 +59,7 @@ export class PortfolioStorageService {
     return getSignedUrl(
       this.client,
       new GetObjectCommand({
-        Bucket: env.S3_BUCKET,
+        Bucket: this.storage.STORAGE_S3_BUCKET,
         Key: key,
       }),
       { expiresIn: SIGNED_VIEW_SECONDS },
@@ -60,7 +71,7 @@ export class PortfolioStorageService {
     return getSignedUrl(
       this.client,
       new GetObjectCommand({
-        Bucket: env.S3_BUCKET,
+        Bucket: this.storage.STORAGE_S3_BUCKET,
         Key: key,
         ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(safeName)}`,
       }),
@@ -70,7 +81,10 @@ export class PortfolioStorageService {
 
   async readImage(key: string) {
     const object = await this.client.send(
-      new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key }),
+      new GetObjectCommand({
+        Bucket: this.storage.STORAGE_S3_BUCKET,
+        Key: key,
+      }),
     );
     return {
       bytes: Buffer.from((await object.Body?.transformToByteArray()) ?? []),
@@ -81,7 +95,10 @@ export class PortfolioStorageService {
   async verifyImage(key: string, expectedType: string, expectedSize: number) {
     try {
       const head = await this.client.send(
-        new HeadObjectCommand({ Bucket: env.S3_BUCKET, Key: key }),
+        new HeadObjectCommand({
+          Bucket: this.storage.STORAGE_S3_BUCKET,
+          Key: key,
+        }),
       );
       if (
         head.ContentType !== expectedType ||
@@ -95,7 +112,7 @@ export class PortfolioStorageService {
       }
       const object = await this.client.send(
         new GetObjectCommand({
-          Bucket: env.S3_BUCKET,
+          Bucket: this.storage.STORAGE_S3_BUCKET,
           Key: key,
           Range: 'bytes=0-31',
         }),
@@ -124,17 +141,22 @@ export class PortfolioStorageService {
 
   async remove(key: string) {
     await this.client.send(
-      new DeleteObjectCommand({ Bucket: env.S3_BUCKET, Key: key }),
+      new DeleteObjectCommand({
+        Bucket: this.storage.STORAGE_S3_BUCKET,
+        Key: key,
+      }),
     );
   }
 
   private async ensureBucket() {
-    if (env.NODE_ENV === 'production') return;
+    if (this.app.NODE_ENV === 'production') return;
     try {
-      await this.client.send(new HeadBucketCommand({ Bucket: env.S3_BUCKET }));
+      await this.client.send(
+        new HeadBucketCommand({ Bucket: this.storage.STORAGE_S3_BUCKET }),
+      );
     } catch {
       await this.client.send(
-        new CreateBucketCommand({ Bucket: env.S3_BUCKET }),
+        new CreateBucketCommand({ Bucket: this.storage.STORAGE_S3_BUCKET }),
       );
     }
   }

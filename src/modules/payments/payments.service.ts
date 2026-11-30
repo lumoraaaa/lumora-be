@@ -1,3 +1,7 @@
+import { Inject } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
+import { appConfig } from '../../config/app.config.js';
+import { paymentConfig } from '../../config/payment.config.js';
 import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
@@ -12,7 +16,6 @@ import type {
   Prisma,
   PaymentStatus,
 } from '../../generated/prisma/client.js';
-import { env } from '../../config/env.js';
 import type { AuthUser } from '../auth/auth.types.js';
 import { BookingsService } from '../bookings/bookings.service.js';
 import { PrismaService } from '../database/prisma.service.js';
@@ -88,6 +91,9 @@ const servicePaymentStatuses: PaymentStatus[] = [
 export class PaymentsService {
   private readonly logger = new Logger(PaymentsService.name);
   constructor(
+    @Inject(appConfig.KEY) private readonly app: ConfigType<typeof appConfig>,
+    @Inject(paymentConfig.KEY)
+    private readonly payment: ConfigType<typeof paymentConfig>,
     private readonly prisma: PrismaService,
     private readonly bookings: BookingsService,
   ) {}
@@ -159,14 +165,14 @@ export class PaymentsService {
       orderBy: { createdAt: 'desc' },
     });
     return {
-      provider: env.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX',
+      provider: this.payment.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX',
       remainingVnd,
       payment: payment
         ? {
             ...this.checkoutView(payment),
             ...(payment.status === 'PENDING' &&
             payment.method === 'SANDBOX' &&
-            env.NODE_ENV !== 'production'
+            this.app.NODE_ENV !== 'production'
               ? await sandboxCheckout(payment.id)
               : {}),
           }
@@ -176,7 +182,7 @@ export class PaymentsService {
 
   async openBookingQr(user: AuthUser, bookingId: string) {
     const method: PaymentMethod =
-      env.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX';
+      this.payment.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX';
     if (method === 'SANDBOX') assertSandboxEnabled();
     await this.accessibleBooking(user, bookingId);
     await this.prisma.$transaction(async (tx) => {
@@ -234,7 +240,7 @@ export class PaymentsService {
 
   async createDeposit(user: AuthUser, bookingId: string) {
     const method: PaymentMethod =
-      env.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX';
+      this.payment.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX';
     if (method === 'SANDBOX') assertSandboxEnabled();
     await this.bookings.expireDue();
     const payment = await this.prisma.$transaction(async (tx) => {
@@ -311,14 +317,14 @@ export class PaymentsService {
       this.remaining(tx, bookingId, booking.priceSnapshotVnd ?? 0),
     );
     return {
-      provider: env.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX',
+      provider: this.payment.PAYMENT_PROVIDER === 'sepay' ? 'SEPAY' : 'SANDBOX',
       payments: await Promise.all(
         payments.map(async (payment) =>
           payment.status === 'PENDING' && payment.method === 'SEPAY'
             ? this.checkoutView(payment)
             : payment.status === 'PENDING' &&
                 payment.method === 'SANDBOX' &&
-                env.NODE_ENV !== 'production'
+                this.app.NODE_ENV !== 'production'
               ? {
                   ...this.checkoutView(payment),
                   ...(await sandboxCheckout(payment.id)),
@@ -1027,9 +1033,9 @@ export class PaymentsService {
         let paymentId: string | null = null;
         let refundId: string | null = null;
         if (
-          env.SEPAY_ACCOUNT_NUMBER &&
+          this.payment.PAYMENT_SEPAY_ACCOUNT_NUMBER &&
           data.accountNumber &&
-          data.accountNumber !== env.SEPAY_ACCOUNT_NUMBER
+          data.accountNumber !== this.payment.PAYMENT_SEPAY_ACCOUNT_NUMBER
         ) {
           outcome = 'IGNORED';
           note = 'Giao dịch thuộc tài khoản khác tài khoản nhận cọc.';

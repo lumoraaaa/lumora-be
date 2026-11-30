@@ -3,7 +3,7 @@ import cookieParser from 'cookie-parser';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import type { App } from 'supertest/types';
+import type { Server as HttpServer } from 'node:http';
 import { Prisma } from '../src/generated/prisma/client.js';
 import { AppModule } from '../src/app.module.js';
 import { env } from '../src/config/env.js';
@@ -26,7 +26,7 @@ const API_KEY = 'sepay_test_api_key_2026_lumora';
 const ACCOUNT = '0123456789';
 
 describe('SePay payments and cancellation refunds (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: INestApplication<HttpServer>;
   let prisma: PrismaService;
   const suffix = randomUUID().slice(0, 8);
   const email = (name: string) => `sepay-${name}-${suffix}@example.test`;
@@ -94,12 +94,12 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
   beforeAll(async () => {
     Object.assign(env, {
       PAYMENT_PROVIDER: 'sepay',
-      SEPAY_BANK_CODE: 'MBBank',
-      SEPAY_ACCOUNT_NUMBER: ACCOUNT,
-      SEPAY_ACCOUNT_NAME: 'LUMORA STUDIO',
-      SEPAY_WEBHOOK_AUTH: 'hmac',
-      SEPAY_WEBHOOK_SECRET: SECRET,
-      SEPAY_API_KEY: API_KEY,
+      PAYMENT_SEPAY_BANK_CODE: 'MBBank',
+      PAYMENT_SEPAY_ACCOUNT_NUMBER: ACCOUNT,
+      PAYMENT_SEPAY_ACCOUNT_NAME: 'LUMORA STUDIO',
+      PAYMENT_SEPAY_WEBHOOK_AUTH: 'hmac',
+      PAYMENT_SEPAY_WEBHOOK_SECRET: SECRET,
+      PAYMENT_SEPAY_API_KEY: API_KEY,
     });
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
@@ -756,7 +756,7 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
   });
 
   it('accepts API key authentication and validates studio cancellation tiers', async () => {
-    env.SEPAY_WEBHOOK_AUTH = 'apikey';
+    env.PAYMENT_SEPAY_WEBHOOK_AUTH = 'apikey';
     try {
       const body = transfer('in', 1_000, 'khong ma');
       await request(app.getHttpServer())
@@ -771,7 +771,7 @@ describe('SePay payments and cancellation refunds (e2e)', () => {
         .expect(200);
       expect(ok.body.success).toBe(true);
     } finally {
-      env.SEPAY_WEBHOOK_AUTH = 'hmac';
+      env.PAYMENT_SEPAY_WEBHOOK_AUTH = 'hmac';
     }
     const admin = await login('admin');
     await admin

@@ -63,11 +63,11 @@ function randomSuffix() {
 }
 
 export function newPaymentCode() {
-  return `${env.SEPAY_PAYMENT_CODE_PREFIX}${randomSuffix()}`;
+  return `${env.PAYMENT_SEPAY_PAYMENT_CODE_PREFIX}${randomSuffix()}`;
 }
 
 export function newRefundCode() {
-  return `${env.SEPAY_REFUND_CODE_PREFIX}${randomSuffix()}`;
+  return `${env.PAYMENT_SEPAY_REFUND_CODE_PREFIX}${randomSuffix()}`;
 }
 
 function findCode(prefix: string, ...sources: (string | null | undefined)[]) {
@@ -89,12 +89,12 @@ function findCode(prefix: string, ...sources: (string | null | undefined)[]) {
 export const extractPaymentCode = (
   code?: string | null,
   content?: string | null,
-) => findCode(env.SEPAY_PAYMENT_CODE_PREFIX, code, content);
+) => findCode(env.PAYMENT_SEPAY_PAYMENT_CODE_PREFIX, code, content);
 
 export const extractRefundCode = (
   code?: string | null,
   content?: string | null,
-) => findCode(env.SEPAY_REFUND_CODE_PREFIX, code, content);
+) => findCode(env.PAYMENT_SEPAY_REFUND_CODE_PREFIX, code, content);
 
 export function vietQrUrl(input: {
   bankCode: string;
@@ -102,7 +102,7 @@ export function vietQrUrl(input: {
   amountVnd: number;
   content: string;
 }) {
-  const url = new URL(env.SEPAY_QR_BASE_URL);
+  const url = new URL(env.PAYMENT_SEPAY_QR_BASE_URL);
   url.searchParams.set('acc', input.accountNumber);
   url.searchParams.set('bank', input.bankCode);
   url.searchParams.set('amount', String(input.amountVnd));
@@ -116,22 +116,22 @@ export function sepayTransferInstructions(payment: {
 }) {
   if (
     !payment.providerReference ||
-    !env.SEPAY_BANK_CODE ||
-    !env.SEPAY_ACCOUNT_NUMBER
+    !env.PAYMENT_SEPAY_BANK_CODE ||
+    !env.PAYMENT_SEPAY_ACCOUNT_NUMBER
   )
     return null;
   return {
-    bankCode: env.SEPAY_BANK_CODE,
+    bankCode: env.PAYMENT_SEPAY_BANK_CODE,
     bankName:
-      VIETQR_BANKS.find((bank) => bank.code === env.SEPAY_BANK_CODE)?.name ??
-      env.SEPAY_BANK_CODE,
-    accountNumber: env.SEPAY_ACCOUNT_NUMBER,
-    accountName: env.SEPAY_ACCOUNT_NAME ?? '',
+      VIETQR_BANKS.find((bank) => bank.code === env.PAYMENT_SEPAY_BANK_CODE)?.name ??
+      env.PAYMENT_SEPAY_BANK_CODE,
+    accountNumber: env.PAYMENT_SEPAY_ACCOUNT_NUMBER,
+    accountName: env.PAYMENT_SEPAY_ACCOUNT_NAME ?? '',
     amountVnd: payment.amountVnd,
     content: payment.providerReference,
     qrImageUrl: vietQrUrl({
-      bankCode: env.SEPAY_BANK_CODE,
-      accountNumber: env.SEPAY_ACCOUNT_NUMBER,
+      bankCode: env.PAYMENT_SEPAY_BANK_CODE,
+      accountNumber: env.PAYMENT_SEPAY_ACCOUNT_NUMBER,
       amountVnd: payment.amountVnd,
       content: payment.providerReference,
     }),
@@ -196,8 +196,8 @@ export function verifySepayWebhook(input: {
   timestamp?: string;
   authorization?: string;
 }) {
-  if (env.SEPAY_WEBHOOK_AUTH === 'apikey') {
-    const key = env.SEPAY_API_KEY;
+  if (env.PAYMENT_SEPAY_WEBHOOK_AUTH === 'apikey') {
+    const key = env.PAYMENT_SEPAY_API_KEY;
     const header = input.authorization ?? '';
     if (
       !key ||
@@ -207,7 +207,7 @@ export function verifySepayWebhook(input: {
       throw new UnauthorizedException('Xác thực webhook SePay không hợp lệ.');
     return;
   }
-  const secret = env.SEPAY_WEBHOOK_SECRET;
+  const secret = env.PAYMENT_SEPAY_WEBHOOK_SECRET;
   const time = Number(input.timestamp);
   if (
     !secret ||

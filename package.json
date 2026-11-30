@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "prisma generate && nest start --watch",
     "build": "prisma generate && nest build",
-    "format": "prettier --write \"src/{config,modules}/**/*.ts\" src/app.module.ts src/main.ts prisma/seed.ts prisma/seed-portfolio.ts prisma/seed-articles.ts prisma/seed-shoots.ts prisma/seed-customers.ts \"test/**/*.ts\"",
+    "format": "prettier --write \"src/{config,modules}/**/*.ts\" src/app.module.ts src/main.ts prisma/seed.ts prisma/seed-portfolio.ts prisma/seed-articles.ts prisma/seed-shoots.ts prisma/seed-customers.ts prisma/seed-knowledge.ts \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
@@ -20,18 +20,22 @@
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "prisma generate && vitest run --config ./vitest.config.e2e.ts",
+    "ai:eval": "prisma generate && vitest run --config ./vitest.config.eval.ts test/ai-evals/run-evals.eval.ts",
+    "ai:eval:retrieval": "prisma generate && vitest run --config ./vitest.config.eval.ts test/ai-evals/retrieval.eval.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma generate && tsx prisma/seed.ts",
     "db:seed:portfolio": "prisma generate && tsx prisma/seed-portfolio.ts",
     "db:seed:articles": "prisma generate && tsx prisma/seed-articles.ts",
     "db:seed:shoots": "prisma generate && tsx prisma/seed-shoots.ts",
-    "db:seed:customers": "prisma generate && tsx prisma/seed-customers.ts"
+    "db:seed:customers": "prisma generate && tsx prisma/seed-customers.ts",
+    "db:seed:knowledge": "prisma generate && tsx prisma/seed-knowledge.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1167.0",
     "@aws-sdk/s3-request-presigner": "^3.1167.0",
     "@nestjs/common": "^12.0.1",
+    "@nestjs/config": "^12.1.1",
     "@nestjs/core": "^12.0.1",
     "@nestjs/platform-express": "^12.0.1",
     "@nestjs/swagger": "12.1.1",

@@ -1,3 +1,6 @@
+import { Inject } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
+import { authConfig } from '../../config/auth.config.js';
 import {
   CanActivate,
   ExecutionContext,
@@ -7,13 +10,14 @@ import {
 import { Reflector } from '@nestjs/core';
 import { jwtVerify } from 'jose';
 import type { Request } from 'express';
-import { env } from '../../config/env.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { AuthUser } from './auth.types.js';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(
+    @Inject(authConfig.KEY)
+    private readonly auth: ConfigType<typeof authConfig>,
     private readonly reflector: Reflector,
     private readonly prisma: PrismaService,
   ) {}
@@ -27,17 +31,24 @@ export class AuthGuard implements CanActivate {
     ) {
       return true;
     }
+    const optional = this.reflector.getAllAndOverride<boolean>('optionalAuth', [
+      context.getHandler(),
+      context.getClass(),
+    ]);
     const request = context
       .switchToHttp()
       .getRequest<
         Request & { cookies?: Record<string, string>; user?: AuthUser }
       >();
     const token = request.cookies?.lumora_access;
-    if (!token) throw new UnauthorizedException();
+    if (!token) {
+      if (optional) return true;
+      throw new UnauthorizedException();
+    }
     try {
       const { payload } = await jwtVerify(
         token,
-        new TextEncoder().encode(env.JWT_SECRET),
+        new TextEncoder().encode(this.auth.AUTH_JWT_SECRET),
         {
           issuer: 'lumora',
           audience: 'lumora-web',
@@ -67,6 +78,7 @@ export class AuthGuard implements CanActivate {
       };
       return true;
     } catch {
+      if (optional) return true;
       throw new UnauthorizedException();
     }
   }

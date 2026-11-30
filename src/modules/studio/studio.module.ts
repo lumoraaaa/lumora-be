@@ -8,5 +8,6 @@ import { StudioService } from './studio.service.js';
 @Module({
   controllers: [PublicStudioController, AdminStudioController],
   providers: [StudioService],
+  exports: [StudioService],
 })
 export class StudioModule {}
