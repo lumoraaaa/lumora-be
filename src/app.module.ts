@@ -34,6 +34,7 @@ import { AftercareModule } from './modules/aftercare/aftercare.module.js';
 import { DashboardModule } from './modules/dashboard/dashboard.module.js';
 import { FinanceModule } from './modules/finance/finance.module.js';
 import { AiModule } from './modules/ai/ai.module.js';
+import { MembersModule } from './modules/members/members.module.js';
 
 @Module({
   imports: [
@@ -75,6 +76,7 @@ import { AiModule } from './modules/ai/ai.module.js';
     DashboardModule,
     FinanceModule,
     AiModule,
+    MembersModule,
   ],
 })
 export class AppModule {}
