@@ -15,7 +15,6 @@ describe('cancellation policy', () => {
     const base = {
       initiator: 'CUSTOMER' as const,
       now,
-      depositVnd: 300_000,
       paidVnd: 300_000,
       tiers: DEFAULT_CANCELLATION_TIERS,
     };
@@ -33,16 +32,19 @@ describe('cancellation policy', () => {
     ).toMatchObject({ tier: null, refundPercent: 0 });
   });
 
-  it('takes the fee only from the deposit and never from extra payments', () => {
+  it('applies the tier to the whole amount paid in advance', () => {
     const quote = quoteCancellation({
       initiator: 'CUSTOMER',
       now,
-      startAt: hoursLater(10),
-      depositVnd: 300_000,
+      startAt: hoursLater(30),
       paidVnd: 1_000_000,
       tiers: DEFAULT_CANCELLATION_TIERS,
     });
-    expect(quote).toMatchObject({ feeVnd: 300_000, refundVnd: 700_000 });
+    expect(quote).toMatchObject({
+      refundPercent: 50,
+      feeVnd: 500_000,
+      refundVnd: 500_000,
+    });
   });
 
   it('refunds everything when the studio cancels or nothing was paid', () => {
@@ -51,7 +53,6 @@ describe('cancellation policy', () => {
         initiator: 'STUDIO',
         now,
         startAt: hoursLater(1),
-        depositVnd: 300_000,
         paidVnd: 300_000,
         tiers: DEFAULT_CANCELLATION_TIERS,
       }),
@@ -61,7 +62,6 @@ describe('cancellation policy', () => {
         initiator: 'CUSTOMER',
         now,
         startAt: hoursLater(1),
-        depositVnd: 300_000,
         paidVnd: 0,
         tiers: DEFAULT_CANCELLATION_TIERS,
       }),
@@ -93,9 +93,9 @@ describe('cancellation policy', () => {
 
   it('describes tiers for customers', () => {
     expect(describeTiers(DEFAULT_CANCELLATION_TIERS)).toEqual([
-      'Hủy trước từ 72 giờ trở lên: hoàn 100% tiền cọc',
-      'Hủy trước 24–72 giờ: hoàn 50% tiền cọc',
-      'Hủy trong vòng 24 giờ trước buổi chụp: hoàn 0% tiền cọc',
+      'Hủy trước từ 72 giờ trở lên: hoàn 100% số tiền đã thanh toán',
+      'Hủy trước 24–72 giờ: hoàn 50% số tiền đã thanh toán',
+      'Hủy trong vòng 24 giờ trước buổi chụp: hoàn 0% số tiền đã thanh toán',
     ]);
   });
 });

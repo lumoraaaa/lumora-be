@@ -18,6 +18,7 @@ import {
 import { shootsOnDay } from '../shoots/photographer-stats.js';
 import { DEFAULT_CHECKLIST } from '../workspace/checklist-template.js';
 import { computeBookingQuote } from './booking-quote.js';
+import { readTiers } from './cancellation-policy.js';
 import type {
   CreateBookingDto,
   CustomerBookingQueryDto,
@@ -31,8 +32,7 @@ export const customerBookingGroups: Record<
   ShootStatus[]
 > = {
   upcoming: [
-    'PENDING_DEPOSIT',
-    'DEPOSIT_PAID',
+    'PENDING_PAYMENT',
     'ASSIGNED',
     'CONFIRMED',
     'RESCHEDULE_REQUESTED',
@@ -44,9 +44,10 @@ export const customerBookingGroups: Record<
 };
 
 const MINUTE = 60_000;
+/** How long a PAY_NOW booking holds its slot while waiting for the QR payment. */
+export const PAYMENT_WINDOW_MINUTES = 30;
 const BLOCKING_STATUSES = [
   'ASSIGNED',
-  'DEPOSIT_PAID',
   'CONFIRMED',
   'RESCHEDULE_REQUESTED',
   'IN_PROGRESS',
@@ -72,12 +73,10 @@ export const bookingSelect = {
   packageNameSnapshot: true,
   priceSnapshotVnd: true,
   basePriceSnapshotVnd: true,
-  depositSnapshotVnd: true,
+  paymentOption: true,
   durationSnapshotMinutes: true,
   deliveredPhotoSnapshotCount: true,
   editedPhotoSnapshotCount: true,
-  depositPercentSnapshot: true,
-  depositPolicySnapshot: true,
   reschedulePolicySnapshot: true,
   rescheduleCutoffHoursSnapshot: true,
   cancellationPolicySnapshot: true,
@@ -167,22 +166,12 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     if (this.expiryTimer) clearInterval(this.expiryTimer);
   }
 
+  /** Cancels PAY_NOW bookings whose payment window ended without payment. */
   async expireDue() {
     for (;;) {
       const now = new Date();
       const due = await this.prisma.shootBooking.findMany({
-        where: {
-          holdExpiresAt: { lte: now },
-          OR: [
-            { status: 'PENDING_DEPOSIT' },
-            {
-              status: 'RESCHEDULE_REQUESTED',
-              rescheduleRequests: {
-                some: { status: 'PENDING', previousStatus: 'PENDING_DEPOSIT' },
-              },
-            },
-          ],
-        },
+        where: { status: 'PENDING_PAYMENT', holdExpiresAt: { lte: now } },
         select: { id: true },
         orderBy: { holdExpiresAt: 'asc' },
         take: 100,
@@ -190,47 +179,17 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       if (!due.length) return;
       for (const item of due) {
         await this.prisma.$transaction(async (tx) => {
-          const current = await tx.shootBooking.findUnique({
-            where: { id: item.id },
-            select: {
-              status: true,
-              rescheduleRequests: {
-                where: { status: 'PENDING' },
-                select: { id: true, previousStatus: true },
-                take: 1,
-              },
-            },
-          });
-          if (!current) return;
-          if (
-            current.status !== 'PENDING_DEPOSIT' &&
-            !(
-              current.status === 'RESCHEDULE_REQUESTED' &&
-              current.rescheduleRequests[0]?.previousStatus ===
-                'PENDING_DEPOSIT'
-            )
-          )
-            return;
           const changed = await tx.shootBooking.updateMany({
             where: {
               id: item.id,
-              status: current.status,
+              status: 'PENDING_PAYMENT',
               holdExpiresAt: { lte: now },
             },
             data: { status: 'EXPIRED' },
           });
           if (!changed.count) return;
-          if (current.status === 'RESCHEDULE_REQUESTED')
-            await tx.bookingRescheduleRequest.updateMany({
-              where: { bookingId: item.id, status: 'PENDING' },
-              data: {
-                status: 'EXPIRED',
-                decisionReason: 'Hết hạn giữ chỗ trước khi xử lý đổi lịch.',
-                decidedAt: now,
-              },
-            });
           await tx.payment.updateMany({
-            where: { bookingId: item.id, kind: 'DEPOSIT', status: 'PENDING' },
+            where: { bookingId: item.id, kind: 'PREPAY', status: 'PENDING' },
             data: { status: 'EXPIRED' },
           });
           await tx.resourceHold.updateMany({
@@ -240,9 +199,9 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
           await tx.shootStatusHistory.create({
             data: {
               bookingId: item.id,
-              fromStatus: current.status,
+              fromStatus: 'PENDING_PAYMENT',
               toStatus: 'EXPIRED',
-              reason: 'Hết hạn giữ chỗ 15 phút.',
+              reason: `Quá ${PAYMENT_WINDOW_MINUTES} phút chưa thanh toán; lịch đã được nhả.`,
             },
           });
         });
@@ -262,6 +221,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     if (new Set(addOnIds).size !== addOnIds.length)
       throw new BadRequestException('Dịch vụ bổ sung bị trùng.');
     const idempotencyKey = dto.idempotencyKey.trim();
+    const paymentOption = dto.paymentOption ?? 'PAY_LATER';
     const requestHash = createHash('sha256')
       .update(
         JSON.stringify({
@@ -270,6 +230,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
           location,
           note,
           addOnIds,
+          paymentOption,
         }),
       )
       .digest('hex');
@@ -439,6 +400,11 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
             ])) >= profile.maxShootsPerDay
           )
             continue;
+          const payNow = paymentOption === 'PAY_NOW';
+          const expiresAt = payNow
+            ? new Date(Date.now() + PAYMENT_WINDOW_MINUTES * MINUTE)
+            : null;
+          const status = payNow ? 'PENDING_PAYMENT' : 'CONFIRMED';
           return tx.shootBooking.create({
             data: {
               code: `LM-${randomBytes(6).toString('hex').toUpperCase()}`,
@@ -454,11 +420,11 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
               note,
               startAt,
               endAt,
-              status: 'CONFIRMED',
+              status,
+              paymentOption,
               packageNameSnapshot: servicePackage.name,
               basePriceSnapshotVnd: servicePackage.priceVnd,
               priceSnapshotVnd: totalPriceVnd,
-              depositSnapshotVnd: 0,
               addOns: {
                 create: addOns.map((addOn) => ({
                   addOnId: addOn.id,
@@ -474,18 +440,25 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
               checklist: { create: DEFAULT_CHECKLIST },
               deliveredPhotoSnapshotCount: servicePackage.deliveredPhotoCount,
               editedPhotoSnapshotCount: servicePackage.editedPhotoCount,
-              depositPercentSnapshot: 0,
               bookingBufferSnapshotMinutes: bufferMinutes,
-              depositPolicySnapshot: null,
               reschedulePolicySnapshot: studio?.reschedulePolicy,
               rescheduleCutoffHoursSnapshot: studio?.rescheduleCutoffHours ?? 0,
-              cancellationPolicySnapshot:
-                'Hủy trước buổi chụp không phát sinh phí thanh toán.',
-              cancellationTiersSnapshot: [],
-              holdExpiresAt: null,
-              history: {
-                create: { actorId: user.id, toStatus: 'CONFIRMED' },
-              },
+              cancellationPolicySnapshot: studio?.cancellationPolicy,
+              cancellationTiersSnapshot: readTiers(studio?.cancellationTiers),
+              holdExpiresAt: expiresAt,
+              history: { create: { actorId: user.id, toStatus: status } },
+              ...(expiresAt
+                ? {
+                    hold: {
+                      create: {
+                        resourceKey: `PHOTOGRAPHER:${profile.id}`,
+                        startAt: holdInterval.startAt,
+                        endAt: holdInterval.endAt,
+                        expiresAt,
+                      },
+                    },
+                  }
+                : {}),
             },
             select: bookingSelect,
           });
@@ -572,11 +545,11 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         where: { id, customerId: user.id },
       });
       if (!booking) throw new NotFoundException('Không tìm thấy đơn đặt lịch.');
-      if (
-        !(
-          ['PENDING_DEPOSIT', 'DEPOSIT_PAID', 'CONFIRMED'] as ShootStatus[]
-        ).includes(booking.status)
-      )
+      if (booking.status === 'PENDING_PAYMENT')
+        throw new BadRequestException(
+          'Hãy thanh toán đơn trước khi yêu cầu đổi lịch.',
+        );
+      if (booking.status !== 'CONFIRMED')
         throw new BadRequestException(
           'Đơn không thể yêu cầu đổi lịch lúc này.',
         );
@@ -588,11 +561,6 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         requestedStartAt.getTime() - now.getTime() <= cutoffMs
       )
         throw new BadRequestException('Đã quá thời hạn yêu cầu đổi lịch.');
-      if (
-        booking.status === 'PENDING_DEPOSIT' &&
-        (!booking.holdExpiresAt || booking.holdExpiresAt <= now)
-      )
-        throw new BadRequestException('Lượt giữ chỗ đã hết hạn.');
       if (requestedStartAt.getTime() === booking.startAt.getTime())
         throw new BadRequestException('Hãy chọn thời gian khác lịch hiện tại.');
       const duration =
@@ -647,11 +615,6 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
         if (booking.status !== 'RESCHEDULE_REQUESTED' || !request)
           throw new BadRequestException('Không có yêu cầu đổi lịch đang chờ.');
         const now = new Date();
-        if (
-          request.previousStatus === 'PENDING_DEPOSIT' &&
-          (!booking.holdExpiresAt || booking.holdExpiresAt <= now)
-        )
-          throw new BadRequestException('Lượt giữ chỗ đã hết hạn.');
 
         if (dto.decision === 'REJECTED') {
           await tx.bookingRescheduleRequest.update({
@@ -797,26 +760,10 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
           throw new ConflictException(
             'SLOT_TAKEN: Khung giờ đề xuất không còn trống.',
           );
-        if (request.previousStatus === 'PENDING_DEPOSIT') {
-          const hold = await tx.resourceHold.findUnique({
-            where: { bookingId: id },
-          });
-          if (!hold || hold.releasedAt)
-            throw new ConflictException('Lượt giữ chỗ không còn hiệu lực.');
-          await tx.resourceHold.update({
-            where: { bookingId: id },
-            data: {
-              resourceKey: `PHOTOGRAPHER:${chosenPhotographerId}`,
-              startAt: interval.startAt,
-              endAt: interval.endAt,
-            },
-          });
-        } else {
-          await tx.resourceHold.updateMany({
-            where: { bookingId: id, releasedAt: null },
-            data: { releasedAt: now },
-          });
-        }
+        await tx.resourceHold.updateMany({
+          where: { bookingId: id, releasedAt: null },
+          data: { releasedAt: now },
+        });
         await tx.shootBooking.update({
           where: { id },
           data: {

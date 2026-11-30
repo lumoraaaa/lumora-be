@@ -2,9 +2,8 @@ import { BadRequestException } from '@nestjs/common';
 
 /**
  * A cancellation tier: cancelling at least `minHoursBefore` hours before the
- * shoot keeps `refundPercent`% of the deposit refundable. The rest of the
- * deposit is the cancellation fee. Money paid beyond the deposit is always
- * refunded in full when a booking is cancelled.
+ * shoot refunds `refundPercent`% of the money already paid (PAY_NOW). The rest
+ * is the cancellation fee. PAY_LATER bookings have nothing to refund.
  */
 export type CancellationTier = {
   minHoursBefore: number;
@@ -77,7 +76,7 @@ export function describeTiers(tiers: CancellationTier[]) {
         : tier.minHoursBefore === 0
           ? `Hủy trong vòng ${upper} giờ trước buổi chụp`
           : `Hủy trước ${tier.minHoursBefore}–${upper} giờ`;
-    return `${when}: hoàn ${tier.refundPercent}% tiền cọc`;
+    return `${when}: hoàn ${tier.refundPercent}% số tiền đã thanh toán`;
   });
 }
 
@@ -86,7 +85,6 @@ export type CancellationQuote = {
   hoursBefore: number;
   tier: CancellationTier | null;
   refundPercent: number;
-  depositVnd: number;
   paidVnd: number;
   feeVnd: number;
   refundVnd: number;
@@ -96,13 +94,13 @@ export type CancellationQuote = {
  * Pure calculation used by both the quote endpoint and the cancel command so
  * the customer sees exactly what will be applied.
  * - `paidVnd`: money actually received and not yet refunded/being refunded.
- * - The fee is taken only from the deposit portion of `paidVnd`.
+ * - The studio keeps `100 - refundPercent`% of it as the cancellation fee;
+ *   a studio-initiated cancellation always refunds everything.
  */
 export function quoteCancellation(input: {
   initiator: 'CUSTOMER' | 'STUDIO';
   startAt: Date;
   now: Date;
-  depositVnd: number;
   paidVnd: number;
   tiers: CancellationTier[];
 }): CancellationQuote {
@@ -116,14 +114,12 @@ export function quoteCancellation(input: {
         null);
   const refundPercent =
     input.initiator === 'STUDIO' ? 100 : (tier?.refundPercent ?? 0);
-  const feeBase = Math.min(Math.max(0, input.depositVnd), paidVnd);
-  const feeVnd = Math.round((feeBase * (100 - refundPercent)) / 100);
+  const feeVnd = Math.round((paidVnd * (100 - refundPercent)) / 100);
   return {
     initiator: input.initiator,
     hoursBefore: Math.round(hoursBefore * 10) / 10,
     tier,
     refundPercent,
-    depositVnd: input.depositVnd,
     paidVnd,
     feeVnd,
     refundVnd: paidVnd - feeVnd,

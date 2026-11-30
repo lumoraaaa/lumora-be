@@ -25,8 +25,7 @@ import type { RefundAccountDto } from './bookings.dto.js';
 import { bookingSelect } from './bookings.service.js';
 
 const CUSTOMER_CANCELLABLE: ShootStatus[] = [
-  'PENDING_DEPOSIT',
-  'DEPOSIT_PAID',
+  'PENDING_PAYMENT',
   'CONFIRMED',
   'ASSIGNED',
 ];
@@ -129,7 +128,7 @@ export class CancellationService {
       throw new BadRequestException(
         'Đơn này không thể hủy ở trạng thái hiện tại.',
       );
-    if (effective !== 'PENDING_DEPOSIT' && booking.startAt <= now)
+    if (effective !== 'PENDING_PAYMENT' && booking.startAt <= now)
       throw new BadRequestException(
         'Buổi chụp đã bắt đầu; vui lòng liên hệ studio.',
       );
@@ -167,7 +166,6 @@ export class CancellationService {
       initiator,
       startAt: booking.startAt,
       now,
-      depositVnd: booking.depositSnapshotVnd ?? 0,
       paidVnd: funds.totalVnd,
       tiers,
     });
@@ -207,7 +205,8 @@ export class CancellationService {
         blockedReason,
         requiresRefundAccount: quote.refundVnd > 0,
         tiers,
-        policyLines: booking.depositSnapshotVnd ? describeTiers(tiers) : [],
+        policyLines:
+          booking.paymentOption === 'PAY_NOW' ? describeTiers(tiers) : [],
         quotedAt: now,
       };
     });
@@ -290,12 +289,8 @@ export class CancellationService {
         data: { releasedAt: now },
       });
 
-      // Refund FINAL payments first so the fee is only kept from the deposit.
       let remaining = quote.refundVnd;
-      const ordered = [...funds.rows].sort((a, b) =>
-        a.kind === b.kind ? 0 : a.kind === 'FINAL' ? -1 : 1,
-      );
-      for (const row of ordered) {
+      for (const row of funds.rows) {
         if (remaining <= 0) break;
         const amountVnd = Math.min(row.availableVnd, remaining);
         if (amountVnd <= 0) continue;
@@ -310,7 +305,7 @@ export class CancellationService {
             status: 'PENDING',
             amountVnd,
             method,
-            reason: `Hoàn tiền hủy đơn ${booking.code ?? booking.id} (${quote.refundPercent}% cọc): ${reason}`,
+            reason: `Hoàn tiền hủy đơn ${booking.code ?? booking.id} (hoàn ${quote.refundPercent}%): ${reason}`,
             transferCode: newRefundCode(),
             recipientBankCode: account?.bankCode,
             recipientAccountNumber: account?.accountNumber,

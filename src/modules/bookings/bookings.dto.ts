@@ -15,6 +15,8 @@ import {
   ValidateNested,
 } from 'class-validator';
 
+export const PAYMENT_OPTIONS = ['PAY_NOW', 'PAY_LATER'] as const;
+
 export class CreateBookingDto {
   @IsUUID()
   packageId!: string;
@@ -42,6 +44,11 @@ export class CreateBookingDto {
   @MinLength(8)
   @MaxLength(100)
   idempotencyKey!: string;
+
+  /** PAY_NOW: pay the whole price by QR now; PAY_LATER (default): pay after the shoot. */
+  @IsOptional()
+  @IsIn(PAYMENT_OPTIONS)
+  paymentOption?: (typeof PAYMENT_OPTIONS)[number];
 }
 
 export const CUSTOMER_BOOKING_GROUPS = [
