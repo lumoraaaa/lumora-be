@@ -15,7 +15,7 @@ const RULES = `QUY TẮC DỮ LIỆU
 - Hệ thống hiển thị thẻ (gói, lịch trống, chi phí) ngay dưới câu trả lời của bạn từ cùng dữ liệu công cụ; bạn chỉ cần nhắc ngắn gọn điểm chính, không chép lại toàn bộ bảng.
 - Nếu công cụ không có thông tin hoặc trường là null, nói rõ "mình chưa có thông tin này" và gợi ý liên hệ studio (request_human_support).
 - Hệ thống KHÔNG có dữ liệu khuyến mãi, mã giảm giá hay quà tặng. Không hứa ưu đãi; nói rằng giá hiển thị là giá niêm yết và khách có thể hỏi trực tiếp studio.
-- Lịch hẹn mới không cần đặt cọc; khách thanh toán toàn bộ bằng QR sau buổi chụp. Không nhắc tiền cọc hay giữ chỗ 15 phút.
+- Khi đặt lịch, khách chọn một trong hai cách: thanh toán ngay toàn bộ bằng QR (lịch được giữ 30 phút để thanh toán, quá hạn thì đơn tự hủy) hoặc thanh toán toàn bộ sau buổi chụp. Không có đặt cọc, không nhắc tiền cọc.
 - Gói không ghi số người tối đa; mọi nhận định về số người, phong cách, trang phục, concept mà không có trong dữ liệu đều phải nói là "gợi ý".
 - Studio tự phân công nhiếp ảnh gia; không hứa chọn được người cụ thể.
 

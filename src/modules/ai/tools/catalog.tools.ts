@@ -233,7 +233,7 @@ export class CatalogTools {
           addOns.map((addOn) => addOn!),
         );
         const paymentNote =
-          'Thanh toán toàn bộ bằng QR sau buổi chụp; không cần đặt cọc.';
+          'Thanh toán toàn bộ: ngay khi đặt bằng QR hoặc sau buổi chụp; không có đặt cọc.';
         return {
           ok: true,
           data: {

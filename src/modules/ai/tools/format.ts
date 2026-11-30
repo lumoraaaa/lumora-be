@@ -18,9 +18,9 @@ type PublicPackage = {
 };
 
 /**
- * Public view of a package for the model and the widget. `depositPercent`
- * is left out on purpose: new bookings take no deposit
- * (docs/payment-after-shoot.md).
+ * Public view of a package for the model and the widget. There is no
+ * deposit: customers pay the full price now or after the shoot
+ * (docs/payment-options.md).
  */
 export function packageCard(item: PublicPackage): PackageCardView {
   return {

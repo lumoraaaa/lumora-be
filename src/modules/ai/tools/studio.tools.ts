@@ -47,7 +47,7 @@ export class StudioTools {
       contactEmail?: string | null;
       contactPhone?: string | null;
       openingHours?: unknown;
-      depositPolicy?: string | null;
+      paymentPolicy?: string | null;
       reschedulePolicy?: string | null;
       rescheduleCutoffHours: number;
       cancellationPolicy?: string | null;
@@ -96,7 +96,7 @@ export class StudioTools {
           });
         if (want('areas')) data.serviceAreas = studio.serviceAreas;
         if (want('payment'))
-          data.paymentPolicy = clip(studio.depositPolicy, 600);
+          data.paymentPolicy = clip(studio.paymentPolicy, 600);
         if (want('reschedule')) {
           data.reschedulePolicy = clip(studio.reschedulePolicy, 600);
           data.rescheduleCutoffHours = studio.rescheduleCutoffHours;
@@ -104,8 +104,8 @@ export class StudioTools {
         if (want('cancellation'))
           data.cancellationPolicy = clip(studio.cancellationPolicy, 600);
         data.notes = [
-          'Lịch hẹn mới được xác nhận ngay, không cần đặt cọc; khách thanh toán toàn bộ bằng QR sau buổi chụp.',
-          'Hủy lịch hẹn mới trước giờ chụp không phát sinh phí. Phí/hoàn tiền của một đơn cụ thể chỉ lấy từ hệ thống theo đơn đó.',
+          'Khi đặt lịch, khách chọn một trong hai cách: thanh toán ngay toàn bộ bằng QR (lịch được giữ 30 phút để thanh toán, quá hạn thì đơn tự hủy) hoặc thanh toán toàn bộ sau buổi chụp. Không có đặt cọc.',
+          'Đơn trả sau hủy trước giờ chụp không phát sinh phí. Đơn đã thanh toán trước được hoàn theo mốc hủy của studio; số tiền của một đơn cụ thể chỉ lấy từ hệ thống theo đơn đó.',
           'Studio tự phân công nhiếp ảnh gia; khách không chọn được nhiếp ảnh gia khi đặt.',
         ];
         return { ok: true, data };

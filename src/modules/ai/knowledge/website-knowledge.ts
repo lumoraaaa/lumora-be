@@ -28,7 +28,7 @@ type StudioInput = {
   contactEmail?: string | null;
   contactPhone?: string | null;
   openingHours?: unknown;
-  depositPolicy?: string | null;
+  paymentPolicy?: string | null;
   reschedulePolicy?: string | null;
   rescheduleCutoffHours?: number | null;
   cancellationPolicy?: string | null;
@@ -111,13 +111,13 @@ export function studioDocuments(
       sourceUrl: '/',
       sourcePublic: true,
     });
-  if (clean(studio.depositPolicy))
+  if (clean(studio.paymentPolicy))
     docs.push({
       sourceRef: 'studio:payment-policy',
       sourceType: 'STUDIO_SETTINGS',
       categorySlug: 'chinh-sach-thanh-toan',
       title: 'Chính sách thanh toán',
-      content: `# Chính sách thanh toán\n\n${clean(studio.depositPolicy)}`,
+      content: `# Chính sách thanh toán\n\n${clean(studio.paymentPolicy)}`,
       sourceUrl: null,
       sourcePublic: false,
     });
@@ -313,8 +313,14 @@ export const WEBSITE_PAGE_DOCUMENTS: WebsiteKnowledgeDocument[] = [
     sourceType: 'WEBSITE_PAGE',
     categorySlug: 'chinh-sach-dat-lich',
     title: 'Xác nhận lịch hẹn và hướng dẫn thanh toán',
-    content:
-      '# Xác nhận lịch hẹn và hướng dẫn thanh toán\n\nLumora sẽ xác nhận khung giờ bạn chọn. Hướng dẫn thanh toán được gửi trong lịch hẹn sau buổi chụp.',
+    content: [
+      '# Xác nhận lịch hẹn và hướng dẫn thanh toán',
+      'Khi đặt lịch, bạn chọn một trong hai cách thanh toán. Không có đặt cọc.',
+      '## Thanh toán ngay',
+      'Chuyển khoản toàn bộ giá gói bằng mã QR ngay sau khi đặt. Lumora giữ khung giờ cho bạn trong 30 phút; thanh toán xong thì lịch được xác nhận. Quá 30 phút chưa thanh toán, đơn tự hủy và khung giờ được nhả cho khách khác.',
+      '## Thanh toán sau buổi chụp',
+      'Lịch được xác nhận ngay. Sau khi chụp xong, studio hoặc nhiếp ảnh gia mở mã QR để bạn chuyển khoản toàn bộ, hoặc bạn trả tiền mặt tại studio.',
+    ].join('\n\n'),
     sourceUrl: '/booking',
     sourcePublic: true,
   },
@@ -328,8 +334,10 @@ export const WEBSITE_PAGE_DOCUMENTS: WebsiteKnowledgeDocument[] = [
       '# Sau khi đặt lịch: thanh toán, chọn ảnh và nhận ảnh',
       '## Lịch chụp đã được xác nhận',
       'Bạn có thể nhắn cho studio về trang phục, địa điểm hoặc ý tưởng trong mục Tin nhắn.',
+      '## Chờ thanh toán',
+      'Nếu bạn chọn thanh toán ngay, quét mã QR trong mục Thanh toán trước khi hết 30 phút giữ lịch.',
       '## Buổi chụp đã hoàn tất',
-      'Studio hoặc nhiếp ảnh gia sẽ mở mã QR trong mục Thanh toán để bạn chuyển khoản toàn bộ giá đã chốt.',
+      'Nếu bạn chọn thanh toán sau buổi chụp, studio hoặc nhiếp ảnh gia sẽ mở mã QR trong mục Thanh toán để bạn chuyển khoản toàn bộ giá đã chốt.',
       '## Ảnh preview đã sẵn sàng',
       'Chọn những tấm bạn muốn hậu kỳ trong mục Ảnh & trao đổi bên dưới.',
       '## Nhiếp ảnh gia đang hậu kỳ',
@@ -342,13 +350,16 @@ export const WEBSITE_PAGE_DOCUMENTS: WebsiteKnowledgeDocument[] = [
   },
   {
     // Shown in the booking detail ("Chính sách") of every new booking;
-    // text from BookingsService.create → cancellationPolicySnapshot.
+    // refunds follow the studio cancellation tiers for prepaid bookings.
     sourceRef: 'page:booking-cancellation',
     sourceType: 'WEBSITE_PAGE',
     categorySlug: 'chinh-sach-doi-huy',
     title: 'Hủy lịch hẹn',
-    content:
-      '# Hủy lịch hẹn\n\nHủy trước buổi chụp không phát sinh phí thanh toán.',
+    content: [
+      '# Hủy lịch hẹn',
+      'Đơn thanh toán sau buổi chụp: hủy trước giờ chụp không phát sinh phí.',
+      'Đơn đã thanh toán ngay: số tiền được hoàn theo các mốc trong Chính sách hủy lịch của studio, tính theo thời gian còn lại trước buổi chụp. Studio chủ động hủy thì hoàn 100%.',
+    ].join('\n\n'),
     sourceUrl: '/account/bookings',
     sourcePublic: false,
   },
