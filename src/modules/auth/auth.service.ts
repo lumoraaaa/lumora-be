@@ -172,7 +172,11 @@ export class AuthService {
     return { ok: true };
   }
 
-  async sendStaffInvite(userId: string, email: string): Promise<void> {
+  async sendStaffInvite(
+    userId: string,
+    email: string,
+    role: 'ADMIN' | 'PHOTOGRAPHER' = 'PHOTOGRAPHER',
+  ): Promise<void> {
     await this.prisma.authToken.updateMany({
       where: { userId, purpose: 'STAFF_INVITE', usedAt: null },
       data: { usedAt: new Date() },
@@ -185,7 +189,7 @@ export class AuthService {
     await this.mail.send(
       email,
       'Lời mời tham gia Lumora',
-      `Đặt mật khẩu tài khoản nhiếp ảnh gia tại: ${this.app.APP_PUBLIC_URL}/accept-invite?token=${encodeURIComponent(token)}`,
+      `Đặt mật khẩu tài khoản ${role === 'ADMIN' ? 'quản trị viên' : 'nhiếp ảnh gia'} tại: ${this.app.APP_PUBLIC_URL}/accept-invite?token=${encodeURIComponent(token)}`,
     );
   }
 
