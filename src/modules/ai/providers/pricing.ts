@@ -29,7 +29,44 @@ export const DEFAULT_MODEL_PRICES: Record<string, ModelPrice> = {
     longCachedInput: 0.05,
   },
   'claude-sonnet-5-5': { input: 2, output: 10, cachedInput: 0.1 },
+  // OpenAI list prices checked on 30/11/2026 (developers.openai.com/api/docs/models).
+  'gpt-6-luna': {
+    input: 0.1,
+    output: 0.5,
+    cachedInput: 0.01,
+    longPromptThreshold: 272_000,
+    longInput: 0.2,
+    longOutput: 0.75,
+    longCachedInput: 0.02,
+  },
+  'gpt-6.1-terra': {
+    input: 1,
+    output: 5,
+    cachedInput: 0.05,
+    longPromptThreshold: 272_000,
+    longInput: 2,
+    longOutput: 7.5,
+    longCachedInput: 0.1,
+  },
   fake: { input: 0, output: 0, cachedInput: 0 },
+};
+
+export type ChatProviderId = 'anthropic' | 'openai' | 'fake';
+
+/** Model used when nothing else is configured, and suggestions per provider. */
+export const PROVIDER_MODELS: Record<
+  ChatProviderId,
+  { defaultModel: string; models: string[] }
+> = {
+  anthropic: {
+    defaultModel: 'claude-haiku-5-5',
+    models: ['claude-haiku-5-5', 'claude-sonnet-5-5'],
+  },
+  openai: {
+    defaultModel: 'gpt-6-luna',
+    models: ['gpt-6-luna', 'gpt-6.1-terra'],
+  },
+  fake: { defaultModel: 'fake', models: ['fake'] },
 };
 
 export function readModelPrices(
