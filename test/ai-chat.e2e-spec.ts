@@ -394,6 +394,59 @@ describe('AI assistant (e2e)', () => {
     ).expect(200);
   });
 
+  it('does not turn an unspecified budget into a zero-price filter', async () => {
+    const guest = request.agent(app.getHttpServer());
+    const id = (await guest.post('/api/v1/ai/conversations').expect(201)).body
+      .conversation.id as string;
+
+    script(
+      () => ({
+        toolCalls: [
+          {
+            name: 'search_packages',
+            input: { categorySlug: `ai-test-${suffix}`, budgetVnd: 0 },
+          },
+        ],
+      }),
+      (req) => {
+        const [result] = lastToolResults(req);
+        expect(result.ok).toBe(true);
+        expect(result.data.budgetAppliedVnd).toBeNull();
+        expect(result.data.overBudget).toEqual([]);
+        expect(result.data.packages[0].id).toBe(packageId);
+        return {
+          toolCalls: [
+            { name: 'check_availability', input: { packageId, dateFrom: day } },
+          ],
+        };
+      },
+      (req) => {
+        const [result] = lastToolResults(req);
+        expect(result.ok).toBe(true);
+        expect(result.data.days[0].status).toBe('AVAILABLE');
+        return { text: 'Gói đã chọn còn lịch trống trong ngày này.' };
+      },
+    );
+
+    const turn = await sse(
+      guest
+        .post(`/api/v1/ai/conversations/${id}/messages`)
+        .send({ text: `Tôi muốn đặt gói này vào ngày ${day}.` }),
+    ).expect(200);
+    const blocks = parseEvents(turn.body as string)
+      .filter((event) => event.type === 'ui.block')
+      .map((event) => event.block);
+    expect(blocks.map((block) => block.type)).toEqual([
+      'service_cards',
+      'time_slots',
+    ]);
+    const stored = await prisma.aiConversation.findUniqueOrThrow({
+      where: { id },
+      select: { state: true },
+    });
+    expect(stored.state).toMatchObject({ packageId, date: day });
+  });
+
   it('returns tool errors to the model and flags invented prices and booking claims', async () => {
     const guest = request.agent(app.getHttpServer());
     const id = (await guest.post('/api/v1/ai/conversations').expect(201)).body
