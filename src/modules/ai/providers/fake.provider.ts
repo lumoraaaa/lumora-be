@@ -4,9 +4,12 @@ import type {
   LlmStreamEvent,
 } from './llm-provider.js';
 
+type FakeToolCall = { name: string; input: unknown };
+
+/** Text, tool calls, or text followed by tool calls (as real models stream). */
 export type FakeStep =
-  | { text: string }
-  | { toolCalls: { name: string; input: unknown }[] }
+  | { text: string; toolCalls?: FakeToolCall[] }
+  | { text?: string; toolCalls: FakeToolCall[] }
   | { error: Error };
 
 /** Decides the next step from the request; used by tests and local demos. */
@@ -106,19 +109,19 @@ export class FakeProvider implements LlmProvider {
       cachedInputTokens: 0,
       cacheWriteTokens: 0,
     };
-    if ('text' in step) {
-      for (const chunk of step.text.match(/.{1,24}/gsu) ?? [])
-        yield { type: 'text_delta', text: chunk };
-      yield { type: 'done', finishReason: 'end', usage };
-      return;
-    }
-    for (const call of step.toolCalls)
+    for (const chunk of step.text?.match(/.{1,24}/gsu) ?? [])
+      yield { type: 'text_delta', text: chunk };
+    for (const call of step.toolCalls ?? [])
       yield {
         type: 'tool_call',
         id: `fake_${++sequence}`,
         name: call.name,
         input: call.input,
       };
-    yield { type: 'done', finishReason: 'tool_use', usage };
+    yield {
+      type: 'done',
+      finishReason: step.toolCalls?.length ? 'tool_use' : 'end',
+      usage,
+    };
   }
 }
