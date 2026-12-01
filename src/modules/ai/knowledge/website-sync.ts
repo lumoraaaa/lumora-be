@@ -14,7 +14,7 @@ export type SyncSummary = {
 };
 
 /** Prefixes of `sourceRef` owned by the website sync. */
-const SYNC_PREFIXES = ['studio:', 'article:', 'page:'];
+const SYNC_PREFIXES = ['studio:', 'package:', 'article:', 'page:'];
 
 /**
  * Applies the website knowledge to the database: creates missing documents
@@ -28,8 +28,29 @@ export async function syncWebsiteKnowledge(
   input: { userId?: string | null; now?: Date } = {},
 ): Promise<SyncSummary> {
   const now = input.now ?? new Date();
-  const [studio, articles, categories] = await Promise.all([
+  const [studio, packages, articles, categories] = await Promise.all([
     prisma.studioSettings.findUnique({ where: { id: 'lumora' } }),
+    prisma.servicePackage.findMany({
+      where: { status: 'PUBLISHED', category: { isActive: true } },
+      select: {
+        slug: true,
+        name: true,
+        summary: true,
+        description: true,
+        durationMinutes: true,
+        deliveredPhotoCount: true,
+        editedPhotoCount: true,
+        deliveryDays: true,
+        styleTags: true,
+        category: { select: { slug: true, name: true } },
+        addOns: {
+          where: { isActive: true },
+          select: { name: true, description: true },
+          orderBy: { name: 'asc' },
+        },
+      },
+      orderBy: [{ category: { sortOrder: 'asc' } }, { slug: 'asc' }],
+    }),
     prisma.article.findMany({
       where: { status: 'PUBLISHED' },
       select: {
@@ -47,7 +68,7 @@ export async function syncWebsiteKnowledge(
     categories.find((category) => category.slug === slug)?.id ??
     categories.find((category) => category.slug === 'huong-dan-khac')?.id ??
     categories[0]?.id;
-  const desired = websiteKnowledge({ studio, articles });
+  const desired = websiteKnowledge({ studio, packages, articles });
   const summary: SyncSummary = {
     created: 0,
     updated: 0,

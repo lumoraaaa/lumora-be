@@ -119,6 +119,7 @@ async function main() {
     tools: string[];
     costMicroUsd: number;
     ms: number;
+    reply: string;
   }[] = [];
 
   try {
@@ -219,6 +220,7 @@ async function main() {
         item,
         pass: !problems.length,
         problems,
+        reply: messages.map((message) => message.content).join('\n'),
         tools: calls.map((call) => call.name),
         costMicroUsd: conversation.costMicroUsd,
         ms,
@@ -246,6 +248,16 @@ async function main() {
       (row) =>
         `| ${row.item.id} | ${row.item.group} | ${row.pass ? '✓' : '✗'} | ${row.tools.join(', ')} | ${row.ms} ms | ${row.problems.join('; ')} |`,
     ),
+    ...rows
+      .filter((row) => !row.pass)
+      .flatMap((row) => [
+        '',
+        `## ✗ ${row.item.id}`,
+        '',
+        ...row.item.turns.map((turn) => `> ${turn}`),
+        '',
+        row.reply || '(không có trả lời)',
+      ]),
   ].join('\n');
   mkdirSync(join(here, 'reports'), { recursive: true });
   const file = join(

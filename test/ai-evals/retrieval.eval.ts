@@ -5,7 +5,11 @@
  *
  * Uses the configured embedding provider (AI_EMBEDDING_PROVIDER / model).
  * Before running: pnpm db:seed:articles (optional), pnpm db:seed:knowledge.
- * The runner syncs website knowledge and indexes pending versions itself.
+ * The runner syncs website knowledge, seeds the handbook and indexes pending
+ * versions itself. AI_EVAL_RETRIEVAL_CASES picks the dataset file in this folder
+ * (default retrieval-cases.json; the full Lumora set is
+ * retrieval-cases-lumora.json). A relevant document is named by a key of
+ * `documents` (title or sourceRef) or directly by its sourceRef.
  *
  * Metrics (answerable cases, i.e. `relevant` not empty):
  * - Recall@K: share of cases with at least one relevant document in the top K.
@@ -23,6 +27,7 @@ import { EmbeddingService } from '../../src/modules/ai/knowledge/embeddings/embe
 import { KnowledgeIndexerService } from '../../src/modules/ai/knowledge/knowledge-indexer.service.js';
 import { KnowledgeRetrievalService } from '../../src/modules/ai/knowledge/knowledge-retrieval.service.js';
 import { syncWebsiteKnowledge } from '../../src/modules/ai/knowledge/website-sync.js';
+import { seedHandbook } from '../../prisma/knowledge/handbook.js';
 
 type Case = {
   id: string;
@@ -32,12 +37,19 @@ type Case = {
   relevant: string[];
   note?: string;
 };
-type Dataset = { documents: Record<string, string>; cases: Case[] };
+type Dataset = { documents?: Record<string, string>; cases: Case[] };
 
 const here = dirname(fileURLToPath(import.meta.url));
+const casesFile = process.env.AI_EVAL_RETRIEVAL_CASES || 'retrieval-cases.json';
 const dataset = JSON.parse(
-  readFileSync(join(here, 'retrieval-cases.json'), 'utf8'),
+  readFileSync(join(here, casesFile), 'utf8'),
 ) as Dataset;
+const documentRefs = [
+  ...new Set([
+    ...Object.keys(dataset.documents ?? {}),
+    ...dataset.cases.flatMap((item) => item.relevant),
+  ]),
+];
 const TOP_K = 5;
 const THRESHOLDS = (
   process.env.AI_EVAL_THRESHOLDS ?? '0.1,0.15,0.2,0.25,0.3,0.35,0.4,0.5'
@@ -68,19 +80,21 @@ it(
     const embedding = app.get(EmbeddingService).describe();
     try {
       const sync = await syncWebsiteKnowledge(prisma as never);
+      const handbook = await seedHandbook(prisma as never);
       while ((await app.get(KnowledgeIndexerService).runOnce()) > 0);
       const titles = await prisma.aiKnowledgeDocument.findMany({
         where: { status: 'PUBLISHED', activeVersionId: { not: null } },
-        select: { id: true, title: true },
+        select: { id: true, title: true, sourceRef: true },
       });
       const idByKey = new Map<string, string>();
-      for (const [key, title] of Object.entries(dataset.documents)) {
-        const found = titles.find((row) => row.title === title);
+      for (const key of documentRefs) {
+        const ref = dataset.documents?.[key] ?? key;
+        const found = titles.find(
+          (row) => row.sourceRef === ref || row.title === ref,
+        );
         if (found) idByKey.set(key, found.id);
       }
-      const missingDocs = Object.keys(dataset.documents).filter(
-        (key) => !idByKey.has(key),
-      );
+      const missingDocs = documentRefs.filter((key) => !idByKey.has(key));
 
       // Raw retrieval at threshold -1 (everything), then threshold sweeps offline.
       type Run = {
@@ -175,7 +189,7 @@ it(
         `# Đánh giá retrieval — ${embedding.provider} / ${embedding.model} (${embedding.dimensions} chiều)`,
         '',
         `Thời điểm: ${new Date().toISOString()} · ${dataset.cases.length} câu hỏi (${dataset.cases.filter((c) => c.relevant.length).length} có đáp án trong tri thức, ${dataset.cases.filter((c) => !c.relevant.length).length} không có) · Top K = ${TOP_K}.`,
-        `Tri thức: ${titles.length} tài liệu đã lập chỉ mục (đồng bộ: ${JSON.stringify(sync)}).${missingDocs.length ? ` Thiếu trong DB: ${missingDocs.join(', ')}.` : ''}`,
+        `Bộ câu hỏi: ${casesFile}. Tri thức: ${titles.length} tài liệu đã lập chỉ mục (đồng bộ: ${JSON.stringify(sync)}; handbook: ${handbook.total} tài liệu).${missingDocs.length ? ` Thiếu trong DB: ${missingDocs.join(', ')}.` : ''}`,
         embedding.semantic
           ? ''
           : '> Provider `local` là embedding từ vựng (hash n-gram), không hiểu ngữ nghĩa. Kết quả dưới đây là mốc tối thiểu, không đại diện cho embedding ngữ nghĩa như text-embedding-3-small.',

@@ -103,6 +103,17 @@ describe('knowledge intent and citations', () => {
     expect(needsKnowledge('Nên mặc gì khi chụp gia đình')).toBe(true);
     expect(needsKnowledge('Gói chân dung giá bao nhiêu?')).toBe(false);
     expect(needsKnowledge('Thứ Bảy còn lịch trống không?')).toBe(false);
+    expect(needsKnowledge('Mình mang theo thú cưng được không?')).toBe(true);
+    expect(needsKnowledge('Đến muộn 30 phút thì sao?')).toBe(true);
+    expect(needsKnowledge('Trời mưa có đổi được không')).toBe(true);
+    expect(needsKnowledge('Có nhận file RAW không?')).toBe(true);
+    expect(needsKnowledge('khong muon studio dang anh len mang')).toBe(true);
+    expect(needsKnowledge('Mình chọn nhiếp ảnh gia được không?')).toBe(true);
+    expect(
+      needsKnowledge('Mình chuyển khoản rồi mà đơn chưa được xác nhận'),
+    ).toBe(true);
+    expect(needsKnowledge('Cho mình xem gói gia đình')).toBe(false);
+    expect(needsKnowledge('Gói mẹ bầu còn lịch ngày mai không?')).toBe(false);
   });
 
   const sources = new Map([

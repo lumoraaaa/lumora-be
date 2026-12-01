@@ -37,7 +37,9 @@
     "seed:fresh": "prisma generate && tsx prisma/seed-demo.ts --fresh",
     "seed:verify": "prisma generate && tsx prisma/verify-demo.ts",
     "seed:imagery": "prisma generate && tsx prisma/seed-imagery.ts --apply",
-    "seed:imagery:verify": "prisma generate && tsx prisma/seed-imagery.ts --verify"
+    "seed:imagery:verify": "prisma generate && tsx prisma/seed-imagery.ts --verify",
+    "ai:eval:retrieval:lumora": "prisma generate && AI_EVAL_RETRIEVAL_CASES=retrieval-cases-lumora.json vitest run --config ./vitest.config.eval.ts test/ai-evals/retrieval.eval.ts",
+    "db:seed:studio": "prisma generate && tsx prisma/seed-studio-profile.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1167.0",

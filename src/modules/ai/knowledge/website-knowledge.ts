@@ -3,10 +3,12 @@
  * Pure functions: used by KnowledgeSyncService and prisma/seed-knowledge.ts.
  *
  * Nothing here is invented. Each document is either data from the database
- * (StudioSettings, published articles) or text copied verbatim from a
+ * (StudioSettings, published packages, published articles) or text copied
+ * verbatim from a
  * customer-facing page; the comment on each page entry names the component
  * that renders it, so both stay in sync when the copy changes.
  */
+import { readTiers } from '../../bookings/cancellation-policy.js';
 import { foldVietnamese } from './normalize.js';
 
 export type WebsiteKnowledgeDocument = {
@@ -24,6 +26,7 @@ type StudioInput = {
   tagline?: string | null;
   introduction?: string | null;
   address?: string | null;
+  branches?: unknown;
   serviceAreas?: string[] | null;
   contactEmail?: string | null;
   contactPhone?: string | null;
@@ -32,6 +35,21 @@ type StudioInput = {
   reschedulePolicy?: string | null;
   rescheduleCutoffHours?: number | null;
   cancellationPolicy?: string | null;
+  cancellationTiers?: unknown;
+};
+
+export type PackageInput = {
+  slug: string;
+  name: string;
+  summary: string | null;
+  description: string | null;
+  durationMinutes: number;
+  deliveredPhotoCount: number;
+  editedPhotoCount: number;
+  deliveryDays: number | null;
+  styleTags: string[];
+  category: { slug: string; name: string };
+  addOns: { name: string; description: string | null }[];
 };
 
 type ArticleNode = {
@@ -79,7 +97,9 @@ export function studioDocuments(
   if (clean(studio.introduction)) info.push(clean(studio.introduction)!);
   const contact: string[] = [];
   if (clean(studio.address))
-    contact.push(`- Địa chỉ: ${clean(studio.address)}`);
+    contact.push(`- Địa chỉ cơ sở chính: ${clean(studio.address)}`);
+  for (const branch of studioBranches(studio.branches))
+    contact.push(`- Địa chỉ chi nhánh ${branch.name}: ${branch.address}`);
   if (studio.serviceAreas?.length)
     contact.push(`- Khu vực phục vụ: ${studio.serviceAreas.join(', ')}`);
   if (clean(studio.contactPhone))
@@ -102,7 +122,7 @@ export function studioDocuments(
         `# Thông tin studio ${name}`,
         info.join('\n\n'),
         contact.length
-          ? `## Liên hệ và khu vực phục vụ\n\n${contact.join('\n')}`
+          ? `## Địa chỉ, chi nhánh, liên hệ và khu vực phục vụ\n\n${contact.join('\n')}`
           : '',
         hourLines.length ? `## Giờ mở cửa\n\n${hourLines.join('\n')}` : '',
       ]
@@ -146,11 +166,94 @@ export function studioDocuments(
       sourceType: 'STUDIO_SETTINGS',
       categorySlug: 'chinh-sach-doi-huy',
       title: 'Chính sách hủy lịch',
-      content: `# Chính sách hủy lịch\n\n${clean(studio.cancellationPolicy)}`,
+      content: [
+        '# Chính sách hủy lịch',
+        clean(studio.cancellationPolicy)!,
+        `## Mốc hoàn tiền khi hủy đơn đã thanh toán ngay\n\n${cancellationTierLines(studio.cancellationTiers).join('\n')}`,
+      ].join('\n\n'),
       sourceUrl: null,
       sourcePublic: false,
     });
   return docs;
+}
+
+function studioBranches(value: unknown): { name: string; address: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const branch = item as { name?: unknown; address?: unknown };
+    const name = typeof branch.name === 'string' ? clean(branch.name) : null;
+    const address =
+      typeof branch.address === 'string' ? clean(branch.address) : null;
+    return name && address ? [{ name, address }] : [];
+  });
+}
+
+/** The refund tiers the booking service applies (same fallback as bookings). */
+function cancellationTierLines(value: unknown): string[] {
+  return readTiers(value).map((tier, index, tiers) => {
+    const upper = index > 0 ? tiers[index - 1].minHoursBefore : null;
+    const when =
+      upper === null
+        ? `Hủy trước giờ chụp từ ${tier.minHoursBefore} giờ trở lên`
+        : tier.minHoursBefore === 0
+          ? `Hủy trong vòng ${upper} giờ trước giờ chụp`
+          : `Hủy trước giờ chụp từ ${tier.minHoursBefore} đến dưới ${upper} giờ`;
+    return `- ${when}: hoàn ${tier.refundPercent}% số tiền đã thanh toán${tier.refundPercent < 100 ? `, phí hủy ${100 - tier.refundPercent}%` : ''}.`;
+  });
+}
+
+const minutes = (value: number) =>
+  value % 60 === 0
+    ? `${value / 60} giờ`
+    : value > 60
+      ? `${Math.floor(value / 60)} giờ ${value % 60} phút`
+      : `${value} phút`;
+
+/**
+ * One document per published package (/services/:slug): the facts shown on
+ * the package page except the price, which tools read live.
+ */
+export function packageDocuments(
+  packages: PackageInput[],
+): WebsiteKnowledgeDocument[] {
+  return packages.map((item) => {
+    const about = [clean(item.summary), clean(item.description)]
+      .filter((text, index, all): text is string =>
+        Boolean(text && all.indexOf(text) === index),
+      )
+      .join('\n\n');
+    const facts = [
+      `- Danh mục: ${item.category.name}`,
+      `- Thời lượng buổi chụp: ${minutes(item.durationMinutes)}`,
+      `- Ảnh bàn giao: ${item.deliveredPhotoCount} ảnh`,
+      `- Ảnh chỉnh sửa (retouch theo lựa chọn của bạn): ${item.editedPhotoCount} ảnh`,
+      item.deliveryDays
+        ? `- Thời gian bàn giao: trong ${item.deliveryDays} ngày sau buổi chụp`
+        : null,
+      item.styleTags.length
+        ? `- Phong cách: ${item.styleTags.join(', ')}`
+        : null,
+      item.addOns.length
+        ? `- Dịch vụ bổ sung có thể chọn khi đặt lịch: ${item.addOns.map((addOn) => addOn.name).join(', ')}`
+        : null,
+      '- Giá gói và giá dịch vụ bổ sung: xem trên trang gói hoặc hỏi báo giá; giá luôn lấy trực tiếp từ hệ thống tại thời điểm đặt.',
+    ].filter(Boolean);
+    return {
+      sourceRef: `package:${item.slug}`,
+      sourceType: 'WEBSITE_PAGE' as const,
+      categorySlug: 'dich-vu-goi-chup',
+      title: `Gói ${item.name} (${item.category.name})`,
+      content: [
+        `# Gói ${item.name} — ${item.category.name}`,
+        about,
+        `## Thông tin gói ${item.name}\n\n${facts.join('\n')}`,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      sourceUrl: `/services/${item.slug}`,
+      sourcePublic: true,
+    };
+  });
 }
 
 /** TipTap JSON (article editor) to Markdown, keeping headings and lists. */
@@ -369,9 +472,11 @@ export const WEBSITE_PAGE_DOCUMENTS: WebsiteKnowledgeDocument[] = [
 export function websiteKnowledge(input: {
   studio: StudioInput | null;
   articles: ArticleInput[];
+  packages?: PackageInput[];
 }): WebsiteKnowledgeDocument[] {
   return [
     ...(input.studio ? studioDocuments(input.studio) : []),
+    ...packageDocuments(input.packages ?? []),
     ...articleDocuments(input.articles),
     ...WEBSITE_PAGE_DOCUMENTS,
   ];
