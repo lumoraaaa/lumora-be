@@ -434,6 +434,7 @@ model StudioSettings {
   logoUrl               String?
   bannerUrl             String?
   address               String?
+  branches              Json     @default("[]")
   serviceAreas          String[] @default([])
   contactEmail          String?
   contactPhone          String?

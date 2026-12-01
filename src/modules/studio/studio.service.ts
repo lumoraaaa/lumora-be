@@ -20,6 +20,7 @@ export class StudioService {
       return {
         id: 'lumora',
         name: 'Lumora',
+        branches: [],
         serviceAreas: [],
         bookingBufferMinutes: 0,
         rescheduleCutoffHours: 0,
@@ -35,6 +36,11 @@ export class StudioService {
     const data = {
       ...dto,
       name: dto.name?.trim(),
+      branches: dto.branches?.map((branch) => ({
+        id: branch.id,
+        name: branch.name.trim(),
+        address: branch.address.trim(),
+      })) as Prisma.InputJsonValue | undefined,
       openingHours: dto.openingHours as Prisma.InputJsonValue | undefined,
       cancellationTiers:
         dto.cancellationTiers === undefined

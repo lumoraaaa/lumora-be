@@ -295,15 +295,15 @@ export function defaultHomePage(): WebsiteSnapshot {
       accent: 'ở lại trong ảnh',
       description:
         'Một buổi chụp dành cho những điều bạn muốn nhớ lâu hơn. Lumora tìm ánh sáng và nhịp điệu phù hợp để mỗi bức ảnh vẫn là chính bạn.',
-      backgroundImage: '/demo/ai-studio-bts.jpg',
+      backgroundImage: '/demo/web-studio-shoot.jpg',
       decorations: [
-        { image: '/demo/ai-family-warm.jpg', alt: 'Khoảnh khắc gia đình' },
-        { image: '/demo/ai-maternity-ivory.jpg', alt: 'Chân dung mẹ bầu' },
+        { image: '/demo/web-family-playful.jpg', alt: 'Khoảnh khắc gia đình' },
+        { image: '/demo/web-family-five.jpg', alt: 'Chân dung gia đình' },
         {
-          image: '/demo/ai-couple-golden.jpg',
+          image: '/demo/web-couple-park.jpg',
           alt: 'Khoảnh khắc của hai người',
         },
-        { image: '/demo/ai-child-play.jpg', alt: 'Khoảnh khắc tuổi thơ' },
+        { image: '/demo/web-family-five.jpg', alt: 'Khoảnh khắc tuổi thơ' },
       ],
       primaryCta: { label: 'Đặt lịch chụp →', href: '/booking' },
       secondaryCta: { label: 'Khám phá gói chụp', href: '/services' },
@@ -333,7 +333,7 @@ export function defaultHomePage(): WebsiteSnapshot {
       accent: 'dịu dàng bên người thương',
       description:
         'Ánh chiều, phố cây xanh và hai người đi cạnh nhau. Có những khoảnh khắc đẹp nhất khi ta quên mất ống kính đang ở đó.',
-      image: '/demo/ai-couple-golden.jpg',
+      image: '/demo/web-couple-park.jpg',
       imageAlt: 'Cặp đôi đi dạo trong nắng chiều',
       collageImages: [],
       cta: { label: 'Khám phá gói chụp', href: '/services' },
@@ -347,13 +347,13 @@ export function defaultHomePage(): WebsiteSnapshot {
       accent: 'kể chuyện bằng ánh sáng',
       description:
         'Chúng tôi yêu những biểu cảm tự nhiên, cử chỉ gần gũi và ánh sáng khiến bạn muốn nhìn lại thật lâu. Mỗi buổi chụp bắt đầu từ câu chuyện của riêng bạn.',
-      image: '/demo/ai-family-warm.jpg',
+      image: '/demo/web-family-playful.jpg',
       imageAlt: '',
       collageImages: [
-        '/demo/ai-family-warm.jpg',
+        '/demo/web-family-playful.jpg',
         '/demo/web-portrait-monochrome.jpg',
-        '/demo/ai-child-play.jpg',
-        '/demo/ai-maternity-ivory.jpg',
+        '/demo/web-family-five.jpg',
+        '/demo/web-family-five.jpg',
       ],
       cta: { label: 'Xem thư viện Lumora', href: '/portfolio' },
       meta: 'Chân dung · Gia đình · Concept',

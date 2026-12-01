@@ -1,9 +1,12 @@
 import {
   ArrayMaxSize,
+  ArrayUnique,
   IsArray,
   IsEmail,
   IsObject,
   IsInt,
+  IsUUID,
+  Matches,
   IsOptional,
   IsString,
   IsUrl,
@@ -25,6 +28,25 @@ export class CancellationTierDto {
   @Min(0)
   @Max(100)
   refundPercent!: number;
+}
+
+export class StudioBranchDto {
+  @IsUUID('4')
+  id!: string;
+
+  @IsString()
+  @MinLength(2)
+  @MaxLength(80)
+  @Matches(/\S/)
+  @Matches(/^[^<>]*$/)
+  name!: string;
+
+  @IsString()
+  @MinLength(5)
+  @MaxLength(500)
+  @Matches(/\S/)
+  @Matches(/^[^<>]*$/)
+  address!: string;
 }
 
 export class UpdateStudioDto {
@@ -51,6 +73,13 @@ export class UpdateStudioDto {
   @IsString()
   @MaxLength(500)
   address?: string;
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(12)
+  @ArrayUnique((branch: StudioBranchDto) => branch.id)
+  @ValidateNested({ each: true })
+  @Type(() => StudioBranchDto)
+  branches?: StudioBranchDto[];
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(30)

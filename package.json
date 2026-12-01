@@ -26,6 +26,8 @@
     "db:migrate": "prisma migrate dev",
     "db:seed": "prisma generate && tsx prisma/seed.ts",
     "db:seed:portfolio": "prisma generate && tsx prisma/seed-portfolio.ts",
+    "portfolio:images:repair": "tsx prisma/repair-portfolio-images.ts --apply",
+    "portfolio:images:verify": "tsx prisma/repair-portfolio-images.ts --verify",
     "db:seed:articles": "prisma generate && tsx prisma/seed-articles.ts",
     "db:seed:shoots": "prisma generate && tsx prisma/seed-shoots.ts",
     "db:seed:customers": "prisma generate && tsx prisma/seed-customers.ts",
@@ -33,7 +35,9 @@
     "db:seed:website": "prisma generate && tsx prisma/seed-website.ts",
     "seed": "prisma generate && tsx prisma/seed-demo.ts",
     "seed:fresh": "prisma generate && tsx prisma/seed-demo.ts --fresh",
-    "seed:verify": "prisma generate && tsx prisma/verify-demo.ts"
+    "seed:verify": "prisma generate && tsx prisma/verify-demo.ts",
+    "seed:imagery": "prisma generate && tsx prisma/seed-imagery.ts --apply",
+    "seed:imagery:verify": "prisma generate && tsx prisma/seed-imagery.ts --verify"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1167.0",
