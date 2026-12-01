@@ -3,9 +3,11 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { PrismaPg } from '@prisma/adapter-pg';
 import {
+  CopyObjectCommand,
   CreateBucketCommand,
   DeleteObjectsCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -88,13 +90,16 @@ const choose = <T>(items: readonly T[]) =>
 const DAY = 86_400_000;
 const MINUTE = 60_000;
 const ZONE = 'Asia/Ho_Chi_Minh';
-const dateKey = (value: Date) =>
-  new Intl.DateTimeFormat('en-CA', {
-    timeZone: ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(value);
+// Tạo formatter một lần: dateKey được gọi hàng triệu lần khi lên lịch demo,
+// mỗi lần `new Intl.DateTimeFormat` giữ bộ nhớ native khiến tiến trình phình
+// tới ~5 GB và làm VPS bị treo.
+const dateKeyFormat = new Intl.DateTimeFormat('en-CA', {
+  timeZone: ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+const dateKey = (value: Date) => dateKeyFormat.format(value);
 const localDate = (day: string, minute: number) =>
   new Date(
     `${day}T${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}:00+07:00`,
@@ -117,6 +122,41 @@ async function ensureBucket() {
   } catch {
     await storage.send(new CreateBucketCommand({ Bucket: bucket }));
   }
+}
+
+/** Kích thước object nếu đã có trên kho ảnh, undefined nếu chưa có. */
+async function objectSize(key: string) {
+  try {
+    const head = await storage.send(
+      new HeadObjectCommand({ Bucket: bucket, Key: key }),
+    );
+    return head.ContentLength ?? 0;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Bảo đảm object có trên kho ảnh. Bucket R2 dùng chung giữa local và VPS nên
+ * ảnh demo thường đã được tải lên từ trước: khi đó chỉ kiểm tra (HEAD), không
+ * tải lại.
+ */
+async function ensureAsset(key: string, name: string) {
+  const size = await objectSize(key);
+  if (size !== undefined) return size;
+  const bytes = await readFile(
+    new URL(`./seed-assets/${name}`, import.meta.url),
+  );
+  await storage.send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      Body: bytes,
+      ContentType: 'image/jpeg',
+      ContentLength: bytes.length,
+    }),
+  );
+  return bytes.length;
 }
 
 async function clearDemoBookings() {
@@ -437,18 +477,7 @@ async function seedContent(people: People) {
     for (const [sortOrder, name] of sample.assets.entries()) {
       const objectKey = `portfolio/demo-staff/${slug}/${name}`;
       if (await prisma.portfolioPhoto.count({ where: { objectKey } })) continue;
-      const bytes = await readFile(
-        new URL(`./seed-assets/${name}`, import.meta.url),
-      );
-      await storage.send(
-        new PutObjectCommand({
-          Bucket: bucket,
-          Key: objectKey,
-          Body: bytes,
-          ContentType: 'image/jpeg',
-          ContentLength: bytes.length,
-        }),
-      );
+      const sizeBytes = await ensureAsset(objectKey, name);
       await prisma.portfolioPhoto.create({
         data: {
           portfolioId: portfolio.id,
@@ -456,7 +485,7 @@ async function seedContent(people: People) {
           objectKey,
           originalName: name,
           contentType: 'image/jpeg',
-          sizeBytes: bytes.length,
+          sizeBytes,
           alt: sample.title,
           sortOrder,
           status: 'READY',
@@ -473,19 +502,8 @@ async function seedContent(people: People) {
       })
     )
       continue;
-    const bytes = await readFile(
-      new URL(`./seed-assets/${story.cover}`, import.meta.url),
-    );
     const objectKey = `articles/demo-seed/${story.slug}/${story.cover}`;
-    await storage.send(
-      new PutObjectCommand({
-        Bucket: bucket,
-        Key: objectKey,
-        Body: bytes,
-        ContentType: 'image/jpeg',
-        ContentLength: bytes.length,
-      }),
-    );
+    const sizeBytes = await ensureAsset(objectKey, story.cover);
     await prisma.$transaction(async (tx) => {
       const article = await tx.article.create({
         data: {
@@ -510,7 +528,7 @@ async function seedContent(people: People) {
           objectKey,
           originalName: story.cover,
           contentType: 'image/jpeg',
-          sizeBytes: bytes.length,
+          sizeBytes,
           status: 'READY',
           uploadExpiresAt: new Date(),
         },
@@ -1327,18 +1345,16 @@ async function seedPhotos() {
       'web-portrait-monochrome.jpg',
     ],
   };
-  const fileNames = [...new Set(Object.values(pools).flat())];
-  const assets = new Map(
-    await Promise.all(
-      fileNames.map(
-        async (name) =>
-          [
-            name,
-            await readFile(new URL(`./seed-assets/${name}`, import.meta.url)),
-          ] as const,
-      ),
-    ),
-  );
+  // Ảnh của đơn đã có trên R2 (bucket dùng chung với local) thì bỏ qua; chưa
+  // có thì sao chép phía server từ một bản nguồn, không tải lại từ máy chạy
+  // seed. Trước đây ~730 ảnh (~250 MB) bị tải lần lượt làm VPS bị đơ.
+  const sizes = new Map<string, number>();
+  const sourceKey = (name: string) => `shoots/demo-seed/_assets/${name}`;
+  async function sourceSize(name: string) {
+    if (!sizes.has(name))
+      sizes.set(name, await ensureAsset(sourceKey(name), name));
+    return sizes.get(name)!;
+  }
   let created = 0;
   for (const [bookingIndex, booking] of bookings.entries()) {
     const pool =
@@ -1350,18 +1366,19 @@ async function seedPhotos() {
       index++
     ) {
       const name = pool[(bookingIndex + index) % pool.length];
-      const bytes = assets.get(name)!;
       const objectKey = `shoots/demo-seed/${booking.code}/${index}-${name}`;
       if (await prisma.shootPhoto.count({ where: { objectKey } })) continue;
-      await storage.send(
-        new PutObjectCommand({
-          Bucket: bucket,
-          Key: objectKey,
-          Body: bytes,
-          ContentType: 'image/jpeg',
-          ContentLength: bytes.length,
-        }),
-      );
+      let sizeBytes = await objectSize(objectKey);
+      if (sizeBytes === undefined) {
+        sizeBytes = await sourceSize(name);
+        await storage.send(
+          new CopyObjectCommand({
+            Bucket: bucket,
+            Key: objectKey,
+            CopySource: `${bucket}/${sourceKey(name)}`,
+          }),
+        );
+      }
       await prisma.shootPhoto.create({
         data: {
           bookingId: booking.id,
@@ -1369,7 +1386,7 @@ async function seedPhotos() {
           objectKey,
           originalName: name,
           contentType: 'image/jpeg',
-          sizeBytes: bytes.length,
+          sizeBytes,
           kind: index === 0 ? 'PREVIEW' : 'FINAL',
           status: 'READY',
           selected: index === 0,
@@ -1378,7 +1395,7 @@ async function seedPhotos() {
       });
       created++;
     }
-    if (created > 0 && created % 100 === 0)
+    if (created > 0 && created % 50 === 0)
       console.log(`Ảnh: ${created} ảnh mới.`);
   }
   console.log(`Ảnh giao khách: ${created} ảnh mới.`);
