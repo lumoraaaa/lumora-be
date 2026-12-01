@@ -31,12 +31,28 @@ const preset =
 const fresh = process.argv.includes('--fresh');
 if (preset !== 'small' && preset !== 'demo')
   throw new Error('Preset phải là small hoặc demo.');
-if (process.env.NODE_ENV !== 'development' && process.env.NODE_ENV !== 'test')
+/**
+ * SEED_DEMO_ALLOW_REMOTE=true cho phép seed vào database/S3 không phải local
+ * (ví dụ server demo). Khi đó bắt buộc SEED_DEMO_PASSWORD (≥12 ký tự) thay cho
+ * mật khẩu mặc định công khai của các tài khoản demo.
+ */
+const allowRemote = process.env.SEED_DEMO_ALLOW_REMOTE === 'true';
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+const demoPasswordPlain = process.env.SEED_DEMO_PASSWORD || 'Demo@123';
+if (allowRemote && (process.env.SEED_DEMO_PASSWORD ?? '').length < 12)
+  throw new Error(
+    'SEED_DEMO_ALLOW_REMOTE=true cần SEED_DEMO_PASSWORD dài ít nhất 12 ký tự.',
+  );
+if (
+  !allowRemote &&
+  process.env.NODE_ENV !== 'development' &&
+  process.env.NODE_ENV !== 'test'
+)
   throw new Error('Demo seed chỉ chạy với NODE_ENV=development hoặc test.');
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error('Thiếu DATABASE_URL.');
 const url = new URL(databaseUrl);
-if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
+if (!allowRemote && !LOCAL_HOSTS.includes(url.hostname))
   throw new Error('Demo seed chỉ được kết nối PostgreSQL trên máy local.');
 if (url.pathname !== '/lumora')
   throw new Error('Demo seed chỉ được chạy trên database local tên lumora.');
@@ -48,7 +64,7 @@ const bucket = process.env.STORAGE_S3_BUCKET ?? 'lumora-portfolio';
 const storageEndpoint = new URL(
   process.env.STORAGE_S3_ENDPOINT ?? 'http://localhost:9000',
 );
-if (!['localhost', '127.0.0.1', '[::1]'].includes(storageEndpoint.hostname))
+if (!allowRemote && !LOCAL_HOSTS.includes(storageEndpoint.hostname))
   throw new Error('Demo seed chỉ được ghi vào S3 trên máy local.');
 const storage = new S3Client({
   endpoint: storageEndpoint.toString(),
@@ -94,6 +110,8 @@ const weekdays = [
 ];
 
 async function ensureBucket() {
+  // Bucket từ xa (R2, S3) phải được tạo sẵn; token thường không có quyền tạo.
+  if (allowRemote) return;
   try {
     await storage.send(new HeadBucketCommand({ Bucket: bucket }));
   } catch {
@@ -240,7 +258,7 @@ async function seedCatalog() {
 }
 
 async function seedPeople() {
-  const demoPassword = await hashPassword('Demo@123');
+  const demoPassword = await hashPassword(demoPasswordPlain);
   const admin = await prisma.user.upsert({
     where: { email: 'admin@studio.demo' },
     create: {
