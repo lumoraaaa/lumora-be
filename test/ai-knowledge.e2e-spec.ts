@@ -593,7 +593,7 @@ describe('AI knowledge base and RAG (e2e)', () => {
     }
   });
 
-  it('forces retrieval for policy questions, cites only retrieved passages and logs the search', async () => {
+  it('requires retrieval for policy questions, cites only retrieved passages and logs the search', async () => {
     const word = token('quillpolicy');
     const doc = await createDoc({
       title: `Chính sách ${word}`,
@@ -608,6 +608,12 @@ describe('AI knowledge base and RAG (e2e)', () => {
     const id = (await guest.post('/api/v1/ai/conversations').expect(201)).body
       .conversation.id;
     script(
+      // A policy answer that skipped the search is discarded and retried
+      // with the search forced.
+      (req) => {
+        expect(req.toolChoice).toBeUndefined();
+        return { text: '[[scope:STUDIO]] Bạn được đổi lịch thoải mái.' };
+      },
       (req) => {
         expect(req.toolChoice).toEqual({ name: 'search_studio_knowledge' });
         return {
