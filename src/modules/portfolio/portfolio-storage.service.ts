@@ -34,6 +34,12 @@ export class PortfolioStorageService {
       endpoint: this.storage.STORAGE_S3_ENDPOINT,
       region: this.storage.STORAGE_S3_REGION,
       forcePathStyle: true,
+      // Presigned uploads are sent by the browser with a body the server never
+      // sees, so the SDK's default CRC32 checksum (computed over an empty body)
+      // would be wrong. Cloudflare R2 rejects such uploads; only add checksums
+      // when an operation requires them.
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
       credentials: {
         accessKeyId: this.storage.STORAGE_S3_ACCESS_KEY,
         secretAccessKey: this.storage.STORAGE_S3_SECRET_KEY,
