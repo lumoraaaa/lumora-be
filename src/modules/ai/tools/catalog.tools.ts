@@ -30,7 +30,7 @@ const searchSchema = z.object({
   budgetVnd: vnd
     .optional()
     .describe(
-      'Tổng ngân sách khách nêu (VND). Chỉ trả gói có giá ≤ ngân sách.',
+      'Chỉ truyền khi khách đã nêu rõ ngân sách (VND). Không truyền 0 khi khách chưa nêu ngân sách.',
     ),
   limit: z.number().int().min(1).max(6).default(4),
 });
@@ -74,10 +74,13 @@ export class CatalogTools {
       name: 'search_packages',
       label: 'Đang tìm gói chụp phù hợp…',
       description:
-        'Tìm các gói chụp đang mở bán theo danh mục, từ khóa, khoảng giá hoặc ngân sách. Trả về danh mục hiện có và tối đa `limit` gói kèm giá, thời lượng, số ảnh và dịch vụ bổ sung. Gọi khi khách hỏi về dịch vụ, nêu ngân sách hoặc chưa chọn gói.',
+        'Tìm các gói chụp đang mở bán theo danh mục, từ khóa, khoảng giá hoặc ngân sách. Chỉ lọc theo ngân sách khi khách nói rõ số tiền; không tự đặt ngân sách bằng 0. Trả về danh mục hiện có và tối đa `limit` gói kèm giá, thời lượng, số ảnh và dịch vụ bổ sung. Gọi khi khách hỏi về dịch vụ, nêu ngân sách hoặc chưa chọn gói.',
       schema: searchSchema,
       audience: 'public',
       run: async (input) => {
+        // Zero from a model-generated call means no usable price ceiling.
+        // Treat it as an omitted filter so it cannot hide every paid package.
+        const budget = input.budgetVnd || undefined;
         const categories = (await this.catalog.publicCategories()).map(
           (item) => ({
             slug: item.slug,
@@ -113,8 +116,7 @@ export class CatalogTools {
           queryRelaxed = true;
         }
         const overBudget: string[] = [];
-        if (input.budgetVnd !== undefined) {
-          const budget = input.budgetVnd;
+        if (budget !== undefined) {
           for (const item of packages)
             if (item.priceVnd > budget)
               overBudget.push(`${item.name} (${formatVnd(item.priceVnd)})`);
@@ -127,17 +129,17 @@ export class CatalogTools {
             categories,
             totalMatched: packages.length,
             queryRelaxed,
+            budgetAppliedVnd: budget ?? null,
             packages: cards.map((card, index) => ({
               ...card,
               summary: clip(packages[index].summary, 200),
               coverImageUrl: undefined,
               addOnsWithinBudget:
-                input.budgetVnd === undefined
+                budget === undefined
                   ? undefined
                   : card.addOns
                       .filter(
-                        (addOn) =>
-                          card.priceVnd + addOn.priceVnd <= input.budgetVnd!,
+                        (addOn) => card.priceVnd + addOn.priceVnd <= budget,
                       )
                       .map((addOn) => addOn.name),
             })),
