@@ -13,6 +13,7 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
+import { SCOPE_LEVELS, type ScopeLevel } from './orchestrator/scope.js';
 
 export const AI_MESSAGE_MAX_LENGTH = 1000;
 
@@ -62,4 +63,5 @@ export class UpdateAiSettingsDto {
   @IsOptional() @IsNumber() @Min(-1) @Max(1) ragMinScore?: number;
   @IsOptional() @IsInt() @Min(300) @Max(6000) ragMaxContextTokens?: number;
   @IsOptional() @IsBoolean() ragHybrid?: boolean;
+  @IsOptional() @IsIn(SCOPE_LEVELS) scopeStrictness?: ScopeLevel;
 }

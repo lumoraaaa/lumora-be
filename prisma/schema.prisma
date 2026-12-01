@@ -1127,8 +1127,18 @@ model AiSettings {
   ragMinScore                Float    @default(0.3)
   ragMaxContextTokens        Int      @default(1800)
   ragHybrid                  Boolean  @default(true)
+  /// How far the assistant may go beyond Lumora's business.
+  scopeStrictness            AiScopeStrictness @default(BALANCED)
   updatedById                String?  @db.Uuid
   updatedAt                  DateTime @updatedAt
+}
+
+/// Conversation scope levels, from most to least permissive.
+enum AiScopeStrictness {
+  FREE
+  FLEXIBLE
+  BALANCED
+  STRICT
 }
 
 /// Persona and tone the admin can edit; safety rules stay in code.

@@ -17,6 +17,7 @@ import {
   type ChatProviderId,
 } from './providers/pricing.js';
 import type { UpdateAiSettingsDto } from './ai.dto.js';
+import { readScopeLevel } from './orchestrator/scope.js';
 
 const PROVIDERS: ChatProviderId[] = ['anthropic', 'openai', 'fake'];
 
@@ -77,6 +78,7 @@ export class AiSettingsService {
       ragMinScore: row?.ragMinScore ?? 0.3,
       ragMaxContextTokens: row?.ragMaxContextTokens ?? 1800,
       ragHybrid: row?.ragHybrid ?? true,
+      scopeStrictness: readScopeLevel(row?.scopeStrictness),
     };
   }
 

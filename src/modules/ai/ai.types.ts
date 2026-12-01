@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import type { AuthUser } from '../auth/auth.types.js';
+import type { ScopeLevel } from './orchestrator/scope.js';
 
 /** Settings the orchestrator and tools read for one turn. */
 export interface AiRuntimeSettings {
@@ -22,6 +23,7 @@ export interface AiRuntimeSettings {
   ragMinScore: number;
   ragMaxContextTokens: number;
   ragHybrid: boolean;
+  scopeStrictness: ScopeLevel;
 }
 
 export interface PackageCardView {
