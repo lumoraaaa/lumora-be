@@ -33,6 +33,12 @@ import {
   QuickReplyFilter,
   redact,
 } from './guards.js';
+import {
+  isInScope,
+  scopeRefusal,
+  ScopeTagParser,
+  type ScopeCategory,
+} from './scope.js';
 import { dynamicSystemPrompt, stableSystemPrompt } from './system-prompt.js';
 
 type Conversation = {
@@ -168,11 +174,13 @@ export class ChatOrchestrator {
     const now = new Date();
     const settings = await this.settingsService.get();
     const messageId = randomUUID();
+    const userMessageId = randomUUID();
     const userText = input.text.trim();
 
     await this.prisma.$transaction([
       this.prisma.aiMessage.create({
         data: {
+          id: userMessageId,
           conversationId: conversation.id,
           role: 'USER',
           content: redact(userText),
@@ -229,8 +237,9 @@ export class ChatOrchestrator {
     const specs = this.tools.specs(available);
     const customerHistory = await this.customerMessages(conversation.id);
     const scratch: TurnScratch = { sources: new Map(), nextCitation: 0 };
-    // Policy and process questions must be answered from the knowledge base:
-    // the first model call is required to search it.
+    // Policy and process questions must be answered from the knowledge base.
+    // The first call is asked (not forced) to search, so it can still tag the
+    // scope; a reply that skipped the search is discarded and retried forced.
     const knowledgeIntent =
       needsKnowledge(userText) &&
       available.some((tool) => tool.name === 'search_studio_knowledge');
@@ -248,6 +257,24 @@ export class ChatOrchestrator {
     let toolCalls = 0;
     let finishReason = 'end';
     let errorCode: string | null = null;
+    // Scope verdict for this message, taken from the first reply's tag before
+    // any text is shown or any tool runs.
+    const scope = {
+      decided: false,
+      category: null as ScopeCategory | null,
+      refused: false,
+    };
+    const decideScope = (category: ScopeCategory | null) => {
+      scope.decided = true;
+      scope.category = category;
+      scope.refused = !isInScope(settings.scopeStrictness, category);
+      return !scope.refused;
+    };
+    const show = (value: string) => {
+      const visible = filter.push(value);
+      if (visible) emit({ type: 'text.delta', text: visible });
+    };
+    let forceKnowledge = false;
 
     emit({ type: 'message.start', messageId });
     try {
@@ -255,17 +282,27 @@ export class ChatOrchestrator {
         const finalCall =
           call === settings.maxModelCallsPerTurn - 1 ||
           toolCalls >= settings.maxToolCallsPerTurn;
+        const stop = new AbortController();
         const signal = AbortSignal.any([
           input.signal,
+          stop.signal,
           AbortSignal.timeout(this.ai.AI_CHAT_REQUEST_TIMEOUT_MS),
         ]);
         const assistant: LlmContent[] = [];
         let text = '';
+        let raw = '';
+        let streamed = false;
         const calls: { id: string; name: string; input: unknown }[] = [];
-        for await (const event of provider.stream({
+        const tags = new ScopeTagParser();
+        const forced = forceKnowledge;
+        forceKnowledge = false;
+        // A policy question's first reply is held until we know it searched.
+        const holdReply = knowledgeIntent && !scope.decided;
+        let held = '';
+        const request = {
           model: settings.model,
           system: {
-            stable: stableSystemPrompt(persona),
+            stable: stableSystemPrompt(persona, settings.scopeStrictness),
             dynamic: dynamicSystemPrompt({
               dateContext: buildDateContext(
                 now,
@@ -275,23 +312,33 @@ export class ChatOrchestrator {
               signedIn: Boolean(user),
               state,
               finalCall,
+              knowledgeHint: knowledgeIntent && !forced,
             }),
           },
           messages: mergeRoles([...history, ...turn]),
           tools: specs,
-          ...(knowledgeIntent && call === 0
+          ...(forced
             ? { toolChoice: { name: 'search_studio_knowledge' } }
             : {}),
           maxOutputTokens: settings.maxOutputTokens,
           temperature: settings.temperature,
           signal,
-        })) {
+        };
+        for await (const event of provider.stream(request)) {
           if (event.type === 'text_delta') {
-            text += event.text;
-            const visible = filter.push(event.text);
-            if (visible) emit({ type: 'text.delta', text: visible });
-          } else if (event.type === 'tool_call') calls.push(event);
-          else {
+            raw += event.text;
+            const passed = tags.push(event.text);
+            if (passed === null) continue;
+            if (!scope.decided && !decideScope(tags.category)) break;
+            text += passed;
+            if (holdReply) held += passed;
+            else show(passed);
+          } else if (event.type === 'tool_call') {
+            tags.assume('STUDIO');
+            if (!scope.decided && !decideScope(tags.category)) break;
+            calls.push(event);
+          } else {
+            streamed = true;
             finishReason = event.finishReason;
             for (const key of Object.keys(usage) as (keyof LlmUsage)[])
               usage[key] += event.usage[key];
@@ -303,7 +350,49 @@ export class ChatOrchestrator {
             await this.limits.addCost(spent);
           }
         }
-        if (text) assistant.push({ type: 'text', text });
+        if (scope.refused) {
+          // Stop generating at once; the provider never reports usage for a
+          // cancelled stream, so charge an estimate.
+          stop.abort();
+          if (!streamed) {
+            const estimate = {
+              ...emptyUsage(),
+              inputTokens: estimateTokens([request.system, request.messages]),
+              outputTokens: estimateTokens(raw),
+            };
+            usage.inputTokens += estimate.inputTokens;
+            usage.outputTokens += estimate.outputTokens;
+            const spent = estimateCostMicroUsd(
+              estimate,
+              prices[settings.model],
+            );
+            cost += spent;
+            await this.limits.addCost(spent);
+          }
+          break;
+        }
+        const rest = tags.end();
+        if (rest) {
+          if (!scope.decided) decideScope(null);
+          text += rest;
+          if (holdReply) held += rest;
+          else show(rest);
+        }
+        if (!scope.decided) decideScope(tags.category);
+        if (holdReply) {
+          const lookedUp =
+            scope.category === 'STUDIO' ||
+            scope.category === 'PHOTOGRAPHY' ||
+            scope.category === null;
+          if (lookedUp && !calls.length && !finalCall) {
+            // Answered a policy question from memory: ask again, forced.
+            forceKnowledge = true;
+            continue;
+          }
+          if (held) show(held);
+        }
+        // Keep the tag in the transcript so later turns follow the format.
+        if (raw) assistant.push({ type: 'text', text: raw });
         if (!calls.length || finalCall) {
           if (calls.length)
             this.logger.warn(
@@ -439,6 +528,22 @@ export class ChatOrchestrator {
       finishReason = 'error';
     }
 
+    if (scope.refused) {
+      await this.refuseOutOfScope({
+        conversationId: conversation.id,
+        messageId,
+        userMessageId,
+        category: scope.category!,
+        settings,
+        state,
+        usage,
+        cost,
+        latencyMs: Date.now() - started,
+        emit,
+      });
+      return;
+    }
+
     const tail = filter.end();
     if (tail) emit({ type: 'text.delta', text: tail });
     // Keep only citations of passages retrieved in this turn.
@@ -549,10 +654,78 @@ export class ChatOrchestrator {
     ]);
   }
 
+  /**
+   * Answers an out-of-scope message with a fixed reply. Nothing reaches the
+   * model context afterwards: the reply has no provider transcript, the
+   * customer's message is marked, and the booking draft is left as it was.
+   */
+  private async refuseOutOfScope(input: {
+    conversationId: string;
+    messageId: string;
+    userMessageId: string;
+    category: ScopeCategory;
+    settings: AiRuntimeSettings;
+    state: ConversationState;
+    usage: LlmUsage;
+    cost: number;
+    latencyMs: number;
+    emit: TurnInput['emit'];
+  }) {
+    const { settings, usage, emit } = input;
+    const reply = scopeRefusal(settings.scopeStrictness, input.state);
+    emit({ type: 'text.delta', text: reply.text });
+    emit({ type: 'quick_replies', items: reply.quickReplies });
+    emit({
+      type: 'message.end',
+      messageId: input.messageId,
+      finishReason: 'scope_refused',
+    });
+    await this.prisma.$transaction([
+      this.prisma.aiMessage.create({
+        data: {
+          id: input.messageId,
+          conversationId: input.conversationId,
+          role: 'ASSISTANT',
+          content: reply.text,
+          quickReplies: reply.quickReplies,
+          providerContent: Prisma.JsonNull,
+          model: settings.model,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          cachedTokens: usage.cachedInputTokens,
+          costMicroUsd: input.cost,
+          latencyMs: input.latencyMs,
+          finishReason: 'scope_refused',
+          groundingFlags: [`SCOPE_REFUSED:${input.category}`],
+        },
+      }),
+      this.prisma.aiMessage.update({
+        where: { id: input.userMessageId },
+        data: { groundingFlags: ['SCOPE_REFUSED'] },
+      }),
+      this.prisma.aiConversation.update({
+        where: { id: input.conversationId },
+        data: {
+          inputTokens: { increment: usage.inputTokens },
+          outputTokens: { increment: usage.outputTokens },
+          cachedTokens: { increment: usage.cachedInputTokens },
+          costMicroUsd: { increment: input.cost },
+          lastMessageAt: new Date(),
+          provider: settings.provider,
+          model: settings.model,
+        },
+      }),
+    ]);
+  }
+
   /** Earlier customer messages (redacted as stored), oldest first. */
   private async customerMessages(conversationId: string): Promise<string[]> {
     const rows = await this.prisma.aiMessage.findMany({
-      where: { conversationId, role: 'USER' },
+      where: {
+        conversationId,
+        role: 'USER',
+        NOT: { groundingFlags: { has: 'SCOPE_REFUSED' } },
+      },
       orderBy: { createdAt: 'desc' },
       take: 5,
       select: { content: true },
