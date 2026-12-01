@@ -30,7 +30,10 @@
     "db:seed:shoots": "prisma generate && tsx prisma/seed-shoots.ts",
     "db:seed:customers": "prisma generate && tsx prisma/seed-customers.ts",
     "db:seed:knowledge": "prisma generate && tsx prisma/seed-knowledge.ts",
-    "db:seed:website": "prisma generate && tsx prisma/seed-website.ts"
+    "db:seed:website": "prisma generate && tsx prisma/seed-website.ts",
+    "seed": "prisma generate && tsx prisma/seed-demo.ts",
+    "seed:fresh": "prisma generate && tsx prisma/seed-demo.ts --fresh",
+    "seed:verify": "prisma generate && tsx prisma/verify-demo.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1167.0",
@@ -56,6 +59,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@faker-js/faker": "^10.6.0",
     "@nestjs/cli": "^12.0.0",
     "@nestjs/schematics": "^12.0.0",
     "@nestjs/testing": "^12.0.1",
