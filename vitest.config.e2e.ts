@@ -6,7 +6,7 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.e2e-spec.ts'],
-    setupFiles: ['./test/setup.ts'],
+    setupFiles: ['./test/setup.e2e.ts'],
     // Suites share the studio settings and database fixtures.
     fileParallelism: false,
   },
